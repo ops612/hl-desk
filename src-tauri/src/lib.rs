@@ -186,6 +186,11 @@ fn tray_icon(app: &tauri::App) -> tauri::image::Image<'static> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Test hook: compress files and exit, no window (compress.rs).
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    if compress::cli_test(&args) {
+        return;
+    }
     // Each feature has its own command list; commands are named "<feature>_<name>"
     // and routed here by prefix, so a feature never edits this file to add one.
     let clipboard_commands = clipboard::commands();

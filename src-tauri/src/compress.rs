@@ -1,10 +1,15 @@
-//! Compress window (label "compress"): staff drop or choose photos and get smaller copies to
-//! send. Front end: compress.html, src/compress/. Capability: compress.json.
+//! Compress window (label "compress"): staff drop or choose photos, videos or PDFs and get
+//! smaller copies to send. Front end: compress.html, src/compress/. Capability: compress.json.
 //!
-//! Opened with the main window's Compress button (compress_open). Each image is read (EXIF
-//! rotation applied, transparency put on white), scaled so its longest side fits the level and
-//! saved as JPEG next to the original as "<name> (small).jpg". When that is not smaller than the
-//! original, nothing is written and the row says so. The original is never changed.
+//! Opened with the main window's Compress button (compress_open). A copy is saved next to the
+//! original as "<name> (small).<ext>"; when it is not smaller than the original it is deleted
+//! and the row says so. The original is never changed.
+//! - Photos: read (EXIF rotation applied, transparency on white), scaled, saved as JPEG.
+//! - Videos (compress/video.rs): a smaller MP4 with the system's own encoders.
+//! - PDFs (compress/pdf.rs): the pictures inside scaled and saved again as JPEG.
+
+mod pdf;
+mod video;
 
 use std::path::{Path, PathBuf};
 
@@ -22,8 +27,10 @@ const LABEL: &str = "compress";
 /// Picture types it reads (lower case). Others get "not a picture HL Desk can read".
 /// GIFs are left alone: a JPEG would keep only the first frame of an animation.
 const IMAGE_TYPES: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"];
-/// Video types: listed so the row can say videos come in the next version.
-const VIDEO_TYPES: &[&str] = &["mp4", "mov", "m4v", "avi", "mkv", "wmv", "webm"];
+/// Video types the system can usually read (MP4/MOV everywhere; the others on Windows).
+const VIDEO_TYPES: &[&str] = &["mp4", "mov", "m4v", "avi", "wmv", "3gp"];
+/// Levels: "large", "medium", "small".
+const LEVELS: &[&str] = &["large", "medium", "small"];
 
 /// Longest side and JPEG quality for a level: "large" (every pixel kept, 85), "medium"
 /// (2560 px, 80) or "small" (1600 px, 70).
@@ -46,13 +53,13 @@ fn fit(width: u32, height: u32, max: u32) -> (u32, u32) {
     (scale(width), scale(height))
 }
 
-/// "<dir>/<stem> (small).jpg", or "(small 2)", "(small 3)"... when that name is taken.
-fn output_path(input: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
+/// "<dir>/<stem> (small).<ext>", or "(small 2)", "(small 3)"... when that name is taken.
+fn output_path(input: &Path, ext: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
     let dir = input.parent().unwrap_or(Path::new(""));
     let stem = input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let mut n = 1;
     loop {
-        let name = if n == 1 { format!("{stem} (small).jpg") } else { format!("{stem} (small {n}).jpg") };
+        let name = if n == 1 { format!("{stem} (small).{ext}") } else { format!("{stem} (small {n}).{ext}") };
         let path = dir.join(name);
         if !exists(&path) {
             return path;
@@ -102,7 +109,8 @@ fn on_white(image: DynamicImage) -> RgbImage {
     out
 }
 
-fn compress_image(input: &Path, max: u32, quality: u8) -> Result<(PathBuf, u64), String> {
+fn compress_image(input: &Path, output: &Path, level: &str) -> Result<(), String> {
+    let (max, quality) = self::level(level).ok_or("unknown level")?;
     let mut decoder = ImageReader::open(input)
         .map_err(|e| e.to_string())?
         .with_guessed_format()
@@ -121,12 +129,17 @@ fn compress_image(input: &Path, max: u32, quality: u8) -> Result<(PathBuf, u64),
     JpegEncoder::new_with_quality(&mut jpeg, quality)
         .encode_image(&rgb)
         .map_err(|e| e.to_string())?;
-    let output = output_path(input, |p| p.exists());
-    std::fs::write(&output, &jpeg).map_err(|e| e.to_string())?;
-    Ok((output, jpeg.len() as u64))
+    std::fs::write(output, &jpeg).map_err(|e| e.to_string())
 }
 
-fn compress_one(path: &str, max: u32, quality: u8) -> Done {
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Photo,
+    Video,
+    Pdf,
+}
+
+fn compress_one(path: &str, level: &str) -> Done {
     let input = Path::new(path);
     let before = std::fs::metadata(input).map(|m| m.len()).unwrap_or(0);
     let done = |output: Option<String>, after: u64, note: Option<&str>| Done {
@@ -137,44 +150,99 @@ fn compress_one(path: &str, max: u32, quality: u8) -> Done {
         note: note.map(str::to_string),
     };
     let ext = extension(input);
-    if VIDEO_TYPES.contains(&ext.as_str()) {
-        return done(None, 0, Some("Videos come in the next version."));
-    }
     if ext == "gif" {
         return done(None, 0, Some("GIFs are kept as they are (they may move)."));
     }
     if is_small_copy(input) {
         return done(None, 0, Some("Already a small copy."));
     }
-    if !IMAGE_TYPES.contains(&ext.as_str()) {
-        return done(None, 0, Some("Not a picture HL Desk can read."));
-    }
-    match compress_image(input, max, quality) {
-        Ok((output, after)) if after >= before => {
-            let _ = std::fs::remove_file(&output);
-            applog::info(&format!("compress: {path} already small ({before} bytes)"));
-            done(None, before, Some("Already small, nothing to save."))
-        }
-        Ok((output, after)) => {
-            applog::info(&format!("compress: {path} {before} -> {after} bytes"));
+    let kind = if IMAGE_TYPES.contains(&ext.as_str()) {
+        Kind::Photo
+    } else if VIDEO_TYPES.contains(&ext.as_str()) {
+        Kind::Video
+    } else if ext == "pdf" {
+        Kind::Pdf
+    } else {
+        return done(None, 0, Some("HL Desk compresses photos, videos and PDFs only."));
+    };
+    let out_ext = match kind {
+        Kind::Photo => "jpg",
+        Kind::Video => "mp4",
+        Kind::Pdf => "pdf",
+    };
+    let output = output_path(input, out_ext, |p| p.exists());
+    let started = std::time::Instant::now();
+    let result = match kind {
+        Kind::Photo => compress_image(input, &output, level),
+        Kind::Video => video::compress(input, &output, level),
+        Kind::Pdf => pdf::compress(input, &output, level).map(|n| {
+            applog::info(&format!("compress: {path}: {n} picture(s) redone"));
+        }),
+    };
+    let after = std::fs::metadata(&output).map(|m| m.len()).ok();
+    match (result, after) {
+        (Ok(()), Some(after)) if after < before => {
+            applog::info(&format!(
+                "compress: {path} {before} -> {after} bytes in {} ms",
+                started.elapsed().as_millis()
+            ));
             done(Some(output.to_string_lossy().to_string()), after, None)
         }
-        Err(e) => {
+        (Ok(()), _) => {
+            let _ = std::fs::remove_file(&output);
+            applog::info(&format!("compress: {path} already small ({before} bytes)"));
+            let note = match kind {
+                Kind::Pdf => "Already small: no pictures inside to shrink.",
+                _ => "Already small, nothing to save.",
+            };
+            done(None, before, Some(note))
+        }
+        (Err(e), _) => {
+            let _ = std::fs::remove_file(&output);
             applog::error(&format!("compress: {path} failed: {e}"));
-            done(None, 0, Some("Could not read this picture."))
+            let note = match kind {
+                Kind::Photo => "Could not read this picture.",
+                Kind::Video => "Could not convert this video.",
+                Kind::Pdf if e == "password-protected" => "Password-protected PDFs can't be compressed.",
+                Kind::Pdf => "Could not read this PDF.",
+            };
+            done(None, 0, Some(note))
         }
     }
 }
 
-/// Compresses each file at `level` ("medium" or "small"), off the main thread.
+/// Compresses each file at `level` ("large", "medium" or "small"), off the main thread.
 #[tauri::command]
 async fn compress_files(paths: Vec<String>, level: String) -> Result<Vec<Done>, String> {
-    let (max, quality) = self::level(&level).ok_or_else(|| format!("unknown level {level}"))?;
+    if !LEVELS.contains(&level.as_str()) {
+        return Err(format!("unknown level {level}"));
+    }
     tauri::async_runtime::spawn_blocking(move || {
-        paths.iter().map(|p| compress_one(p, max, quality)).collect()
+        paths.iter().map(|p| compress_one(p, &level)).collect()
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Test hook (no window): `hl-desk.exe --compress-test <level> <file>...` compresses each file
+/// and writes one line per file to <temp>/hl-desk-compress-test.txt, then the app exits.
+pub fn cli_test(args: &[String]) -> bool {
+    let Some(at) = args.iter().position(|a| a == "--compress-test") else { return false };
+    let level = args.get(at + 1).cloned().unwrap_or_else(|| "medium".into());
+    let mut lines = Vec::new();
+    for path in args.iter().skip(at + 2) {
+        let d = compress_one(path, &level);
+        lines.push(format!(
+            "{} | {} -> {} | {} | {}",
+            d.input,
+            d.before,
+            d.after,
+            d.output.unwrap_or_default(),
+            d.note.unwrap_or_default()
+        ));
+    }
+    let _ = std::fs::write(std::env::temp_dir().join("hl-desk-compress-test.txt"), lines.join("\n"));
+    true
 }
 
 /// Puts a file on the clipboard as a file (pastes into a chat or email as an attachment).
@@ -267,9 +335,9 @@ mod tests {
     fn output_names_do_not_overwrite() {
         let input = Path::new("photos").join("IMG_1.HEIC.png");
         let taken = [Path::new("photos").join("IMG_1.HEIC (small).jpg")];
-        assert_eq!(output_path(&input, |_| false), Path::new("photos").join("IMG_1.HEIC (small).jpg"));
+        assert_eq!(output_path(&input, "jpg", |_| false), Path::new("photos").join("IMG_1.HEIC (small).jpg"));
         assert_eq!(
-            output_path(&input, |p| taken.iter().any(|t| t == p)),
+            output_path(&input, "jpg", |p| taken.iter().any(|t| t == p)),
             Path::new("photos").join("IMG_1.HEIC (small 2).jpg")
         );
     }
@@ -293,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn compresses_a_big_png_and_skips_videos() {
+    fn compresses_a_big_png_and_skips_other_files() {
         let dir = std::env::temp_dir().join(format!("hl-compress-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("shot.png");
@@ -307,14 +375,14 @@ mod tests {
             image::Rgb([r, g, b])
         });
         img.save(&input).unwrap();
-        let done = compress_one(input.to_str().unwrap(), 1600, 70);
+        let done = compress_one(input.to_str().unwrap(), "small");
         let out = PathBuf::from(done.output.expect("a smaller copy"));
         assert!(done.after < done.before);
         let back = image::open(&out).unwrap();
         assert_eq!((back.width(), back.height()), (1600, 1067));
         assert!(input.exists());
-        let video = compress_one(dir.join("clip.mp4").to_str().unwrap(), 1600, 70);
-        assert!(video.output.is_none() && video.note.is_some());
+        let other = compress_one(dir.join("notes.docx").to_str().unwrap(), "small");
+        assert!(other.output.is_none() && other.note.is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

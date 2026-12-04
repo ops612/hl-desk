@@ -195,7 +195,7 @@ const welcomeItems: GuideRow[] = [
 const whatsNew: Record<string, GuideRow[]> = {
   "0.1.15": [
     ["Click a screenshot to copy it", "The pencil opens the editor; edits copy by themselves", captureKeys, ICON_IMAGE, true],
-    ["Compress photos", "Header button: drop photos, get smaller copies", [], ICON_IMAGE, true],
+    ["Compress photos, videos, PDFs", "Header button: drop files, get smaller copies", [], ICON_IMAGE, true],
   ],
   "0.1.14": [
     ["Your own shortcuts", "Settings > Shortcuts, click one to change it", [], ICON_KEYBOARD, true],
