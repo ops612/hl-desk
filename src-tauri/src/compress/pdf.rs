@@ -50,6 +50,45 @@ fn single_filter(dict: &lopdf::Dictionary) -> Option<Option<Vec<u8>>> {
     }
 }
 
+/// Undoes PNG row filters: each row is one filter byte (0 None, 1 Sub, 2 Up, 3 Average,
+/// 4 Paeth) and `row` bytes; `bpp` bytes per pixel. None when the data is cut short or bad.
+fn unpredict_png(data: &[u8], row: usize, bpp: usize) -> Option<Vec<u8>> {
+    let rows = data.len() / (row + 1);
+    let mut out = vec![0u8; rows * row];
+    for r in 0..rows {
+        let filter = data[r * (row + 1)];
+        let src = &data[r * (row + 1) + 1..(r + 1) * (row + 1)];
+        let (done, cur) = out.split_at_mut(r * row);
+        let prev = if r == 0 { None } else { Some(&done[(r - 1) * row..]) };
+        let cur = &mut cur[..row];
+        for i in 0..row {
+            let a = if i >= bpp { cur[i - bpp] as i16 } else { 0 };
+            let b = prev.map_or(0, |p| p[i] as i16);
+            let c = if i >= bpp { prev.map_or(0, |p| p[i - bpp] as i16) } else { 0 };
+            let add = match filter {
+                0 => 0,
+                1 => a,
+                2 => b,
+                3 => (a + b) / 2,
+                4 => {
+                    let p = a + b - c;
+                    let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+                    if pa <= pb && pa <= pc {
+                        a
+                    } else if pb <= pc {
+                        b
+                    } else {
+                        c
+                    }
+                }
+                _ => return None,
+            };
+            cur[i] = src[i].wrapping_add(add as u8);
+        }
+    }
+    Some(out)
+}
+
 /// What a picture becomes: new JPEG bytes, size and colour space name.
 struct Redone {
     jpeg: Vec<u8>,
@@ -83,10 +122,31 @@ fn redo(doc: &Document, id: ObjectId, max: u32, quality: u8) -> Option<Redone> {
             img
         }
         Some(b"FlateDecode") | None => {
-            if dict.has(b"DecodeParms") {
-                return None; // PNG predictors: left alone
+            let mut raw = stream.decompressed_content().ok()?;
+            if let Ok(parms) = dict.get(b"DecodeParms") {
+                let parms = match parms {
+                    Object::Reference(id) => doc.get_object(*id).ok()?.as_dict().ok()?,
+                    other => other.as_dict().ok()?,
+                };
+                let get = |k: &[u8], default: i64| parms.get(k).and_then(|o| o.as_i64()).unwrap_or(default);
+                let predictor = get(b"Predictor", 1);
+                if predictor >= 10 {
+                    // PNG row filters: only the plain case (8 bits, our colours, one row per line).
+                    if get(b"Colors", 1) != n as i64
+                        || get(b"BitsPerComponent", 8) != 8
+                        || get(b"Columns", 1) != width as i64
+                    {
+                        return None;
+                    }
+                    raw = unpredict_png(&raw, width as usize * n as usize, n as usize)?;
+                } else if predictor != 1 {
+                    return None; // TIFF predictor: left alone
+                }
             }
-            let raw = stream.decompressed_content().ok()?;
+            if raw.len() < (width as usize) * (height as usize) * n as usize {
+                return None;
+            }
+            raw.truncate((width as usize) * (height as usize) * n as usize);
             match n {
                 3 => DynamicImage::ImageRgb8(RgbImage::from_raw(width, height, raw)?),
                 _ => DynamicImage::ImageLuma8(GrayImage::from_raw(width, height, raw)?),
@@ -190,6 +250,15 @@ mod tests {
         let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
         doc.trailer.set("Root", catalog);
         doc.save(path).unwrap();
+    }
+
+    #[test]
+    fn png_row_filters_are_undone() {
+        // Two rows of two grey pixels: [10, 20] with Sub, [15, 25] with Up; then Average, Paeth.
+        let data = [1, 10, 10, 2, 5, 5, 3, 1, 1, 4, 0, 0];
+        let out = unpredict_png(&data, 2, 1).unwrap();
+        assert_eq!(out, vec![10, 20, 15, 25, 8, 17, 8, 17]);
+        assert!(unpredict_png(&[9, 0, 0], 2, 1).is_none());
     }
 
     #[test]
