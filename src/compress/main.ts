@@ -1,6 +1,6 @@
 // Compress window (compress.html, label "compress"), opened by src-tauri/src/compress.rs from the
 // main window's Compress button. Staff drop photos on the window or click the drop area to choose
-// them; each becomes "<name> (small).jpg" next to the original (compress_files). A row shows the
+// them, at Large (every pixel, lighter JPEG), Medium or Small; each becomes "<name> (small).jpg" next to the original (compress_files). A row shows the
 // sizes, Copy (puts the file on the clipboard, to paste into a chat) and Show; dragging a row
 // shares the small file. Esc or the close button hide the window.
 import "@fontsource/ibm-plex-sans/400.css";

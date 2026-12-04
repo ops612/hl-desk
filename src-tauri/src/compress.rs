@@ -25,9 +25,11 @@ const IMAGE_TYPES: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff
 /// Video types: listed so the row can say videos come in the next version.
 const VIDEO_TYPES: &[&str] = &["mp4", "mov", "m4v", "avi", "mkv", "wmv", "webm"];
 
-/// Longest side and JPEG quality for a level: "medium" (2560 px, 80) or "small" (1600 px, 70).
+/// Longest side and JPEG quality for a level: "large" (every pixel kept, 85), "medium"
+/// (2560 px, 80) or "small" (1600 px, 70).
 fn level(name: &str) -> Option<(u32, u8)> {
     match name {
+        "large" => Some((u32::MAX, 85)),
         "medium" => Some((2560, 80)),
         "small" => Some((1600, 70)),
         _ => None,
@@ -247,6 +249,7 @@ mod tests {
 
     #[test]
     fn levels() {
+        assert_eq!(level("large"), Some((u32::MAX, 85)));
         assert_eq!(level("medium"), Some((2560, 80)));
         assert_eq!(level("small"), Some((1600, 70)));
         assert_eq!(level("huge"), None);
@@ -255,6 +258,7 @@ mod tests {
     #[test]
     fn fit_keeps_aspect_and_never_enlarges() {
         assert_eq!(fit(800, 600, 1600), (800, 600));
+        assert_eq!(fit(9000, 6000, u32::MAX), (9000, 6000));
         assert_eq!(fit(4032, 3024, 1600), (1600, 1200));
         assert_eq!(fit(3024, 4032, 2560), (1920, 2560));
     }
