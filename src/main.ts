@@ -62,6 +62,7 @@ function show(name: string, focusTab = false): void {
 function hideWindow(): void {
   getCurrentWindow().hide().catch(() => {});
 }
+document.getElementById("hide-window")!.addEventListener("click", hideWindow);
 
 // ---- Pin: keep the popover open when it loses focus (lib.rs shell_set_pinned); Esc still hides it ----
 // Remembered in localStorage: a UI preference of this window only (settings.json is shared
