@@ -64,7 +64,7 @@ const penWidth = 3 * unit;
 
 const mod = isMac ? "⌘" : "Ctrl+";
 document.getElementById("keys")!.textContent =
-  `N number · P pen · C crop · T copy text · click a mark, then Delete · ${mod}Z undo · ${isMac ? "⌘⇧Z" : "Ctrl+Shift+Z"} redo · Esc close`;
+  `N number · P pen · C crop · T copy text · click a mark, then Delete · ${mod}Z undo · ${isMac ? "⌘⇧Z" : "Ctrl+Shift+Z"} redo · Esc close (edits are copied)`;
 undoBtn.title = `Undo (${mod}Z)`;
 redoBtn.title = `Redo (${isMac ? "⌘⇧Z" : "Ctrl+Shift+Z"})`;
 
@@ -614,8 +614,6 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("[data-color]")) {
 undoBtn.addEventListener("click", undo);
 redoBtn.addEventListener("click", redo);
 applyCropBtn.addEventListener("click", applyCrop);
-document.getElementById("copy")!.addEventListener("click", () => run(copy));
-document.getElementById("done")!.addEventListener("click", () => run(done));
 
 document.addEventListener("keydown", (e) => {
   const cmd = isMac ? e.metaKey : e.ctrlKey;
@@ -639,7 +637,7 @@ document.addEventListener("keydown", (e) => {
     deletePicked();
   } else if (e.key === "Escape") {
     // Esc first cancels a crop rectangle, then clears the selection, then saves and closes
-    // the editor (same as Done).
+    // the editor (saves and copies, as the close button does).
     if (selection) {
       selection = null;
       render();

@@ -46,10 +46,8 @@
 .shot-edit {
   position: absolute; top: 6px; right: 6px; display: flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: rgb(255 255 255 / 92%); color: var(--ink); cursor: pointer; opacity: 0;
-  transition: opacity var(--dur) var(--ease);
+  background: rgb(255 255 255 / 92%); color: var(--ink); cursor: pointer;
 }
-.shot-item:hover .shot-edit, .shot-edit:focus-visible { opacity: 1; }
 .shot-edit:hover { border-color: var(--indigo); color: var(--indigo); }
 .shot-empty { grid-column: 1 / -1; margin: 40px 0 0; color: var(--muted); text-align: center; line-height: 1.8; }
 /* The Screen Recording card (permission.css draws it). */
