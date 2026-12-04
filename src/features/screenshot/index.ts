@@ -151,10 +151,12 @@ function timeLeft(shot: Shot): string {
 }
 
 async function card(shot: Shot): Promise<HTMLElement> {
+  const wrap = document.createElement("div");
+  wrap.className = "shot-item";
   const button = document.createElement("button");
   button.type = "button";
   button.className = "shot-card";
-  button.title = "Click to edit, drag to share";
+  button.title = "Click to copy, drag to share";
   const img = document.createElement("img");
   img.alt = "Screenshot";
   img.draggable = false;
@@ -162,9 +164,21 @@ async function card(shot: Shot): Promise<HTMLElement> {
   const left = document.createElement("span");
   left.className = "shot-left";
   left.textContent = timeLeft(shot);
-  button.append(img, left);
+  const done = document.createElement("span");
+  done.className = "shot-copied";
+  done.textContent = "Copied";
+  done.hidden = true;
+  button.append(img, left, done);
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "shot-edit";
+  edit.title = "Edit";
+  edit.setAttribute("aria-label", "Edit screenshot");
+  edit.innerHTML = icon("pencil", 13);
+  edit.addEventListener("click", () => void invoke("screenshot_open", { id: shot.id }));
+  wrap.append(button, edit);
 
-  // A click opens the editor; moving the pointer while pressed starts a native file drag.
+  // A click copies it; moving the pointer while pressed starts a native file drag.
   let from: { x: number; y: number } | null = null;
   let dragged = false;
   button.addEventListener("pointerdown", (e) => {
@@ -180,10 +194,18 @@ async function card(shot: Shot): Promise<HTMLElement> {
     void startDrag({ item: [shot.path], icon: dragIcon(img) });
   });
   button.addEventListener("pointerup", () => (from = null));
+  let timer = 0;
   button.addEventListener("click", () => {
-    if (!dragged) void invoke("screenshot_open", { id: shot.id });
+    if (dragged) return;
+    invoke("screenshot_copy_shot", { id: shot.id })
+      .then(() => {
+        done.hidden = false;
+        clearTimeout(timer);
+        timer = window.setTimeout(() => (done.hidden = true), 1500);
+      })
+      .catch((e) => console.error("copy screenshot", e));
   });
-  return button;
+  return wrap;
 }
 
 /** A small PNG of the thumbnail for the drag preview (a full-size screenshot would cover the screen). */

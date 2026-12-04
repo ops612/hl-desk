@@ -1,6 +1,7 @@
 mod ai;
 mod applog;
 mod clipboard;
+mod compress;
 mod db;
 mod notes;
 mod ocr;
@@ -196,6 +197,7 @@ pub fn run() {
     let translate_commands = translate::commands();
     let ai_commands = ai::commands();
     let translator_commands = translator::commands();
+    let compress_commands = compress::commands();
     let voice_commands = voice::commands();
     let app_commands = applog::commands();
     let shell_commands = shell_handlers();
@@ -216,6 +218,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_drag::init())
+        .plugin(tauri_plugin_dialog::init())
         // Open at login: a LaunchAgent on macOS (the plugin's default), the HKCU Run key on
         // Windows, both named "HL Desk". Started at login it gets --hidden: tray icon only.
         .plugin(
@@ -251,6 +254,8 @@ pub fn run() {
                 ai_commands(invoke)
             } else if command.starts_with("translate_") {
                 translate_commands(invoke)
+            } else if command.starts_with("compress_") {
+                compress_commands(invoke)
             } else if command.starts_with("translator_") {
                 translator_commands(invoke)
             } else if command.starts_with("voice_") {

@@ -1,0 +1,29 @@
+/* Compress window (compress.html). Tokens and shared classes (.app-header, .wordmark, .icon-btn,
+   .btn, .footer, .hint) come from src/styles.css. Top to bottom: header, level choice, drop
+   area, result rows, footer hint. The page draws its own 1px border (no system frame). */
+body.cw-page { border: 1px solid var(--border); }
+.cw-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 4px var(--inset) var(--inset); }
+
+.cw-level { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.cw-level label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.cw-level .hint { margin-left: auto; }
+
+.cw-drop {
+  flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 18px 12px;
+  border: 1px dashed rgb(47 76 200 / 35%); border-radius: var(--radius); background: rgb(47 76 200 / 3%);
+  color: var(--ink); font: inherit; cursor: pointer;
+}
+.cw-drop:hover, .cw-drop.over { border-color: var(--indigo); background: var(--indigo-tint); }
+.cw-drop-title { font-weight: 500; }
+
+.cw-list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.cw-row {
+  display: flex; align-items: center; gap: 8px; padding: 8px 4px; border-bottom: 1px solid var(--border);
+}
+.cw-row.cw-drag { cursor: grab; }
+.cw-info { flex: 1; min-width: 0; }
+.cw-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.cw-size { color: var(--muted); font-size: 12px; }
+.cw-size b { color: var(--indigo); font-weight: 600; }
+.cw-row .btn { height: 26px; padding: 0 10px; font-size: 12px; }
+.cw-footer { justify-content: center; text-align: center; }

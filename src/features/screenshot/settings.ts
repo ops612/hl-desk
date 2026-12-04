@@ -1,7 +1,7 @@
 // Capture settings, shown at the top of the Settings sheet. The shell puts an empty
 // <section id="settings-capture"> there and calls mountCaptureSettings(el) once.
 // Rust side: screenshot_capture_settings / screenshot_set_capture_key / screenshot_set_markup /
-// screenshot_open_key_settings in src-tauri/src/screenshot.rs (stored in settings.json).
+// screenshot_set_copy_size / screenshot_open_key_settings in src-tauri/src/screenshot.rs (stored in settings.json).
 import { invoke } from "@tauri-apps/api/core";
 import { icon } from "../../icons";
 import "./settings.css";
@@ -11,7 +11,14 @@ import { watchShortcuts } from "../../shortcuts/current";
 /** "off" | "ok" | "owned" (the system still uses the key) | "check" (could not tell) | "failed". */
 type DeviceKey = "off" | "ok" | "owned" | "check" | "failed";
 /** folderBlocked: macOS, mark up is on but the screenshot folder cannot be read. */
-type CaptureSettings = { key: "default" | "device"; deviceKey: DeviceKey; markup: boolean; folderBlocked: boolean };
+type CopySize = "full" | "medium" | "small";
+type CaptureSettings = {
+  key: "default" | "device";
+  deviceKey: DeviceKey;
+  markup: boolean;
+  folderBlocked: boolean;
+  copySize: CopySize;
+};
 
 const isMac = navigator.userAgent.includes("Mac");
 /** HL Desk's own capture shortcut as set in Settings > Shortcuts (filled in by watchShortcuts). */
@@ -62,6 +69,15 @@ export function mountCaptureSettings(el: HTMLElement): void {
       <p class="hint cap-note-text"></p>
       <button class="btn cap-open" type="button">${OPEN_LABEL}</button>
     </div>
+    <div class="setting">
+      <span>Copy size</span>
+      <select class="select cap-size" aria-label="Copy size">
+        <option value="full">Full</option>
+        <option value="medium">Medium</option>
+        <option value="small">Small</option>
+      </select>
+    </div>
+    <p class="hint">Smaller copies paste as smaller files. Medium: up to 1920 px wide. Small: up to 1280 px.</p>
     <label class="setting">
       <span>Mark up in HL Desk after a device screenshot</span>
       <input class="switch cap-markup" type="checkbox" role="switch" />
@@ -77,6 +93,7 @@ export function mountCaptureSettings(el: HTMLElement): void {
   const noteBox = el.querySelector<HTMLElement>(".cap-note")!;
   const noteText = el.querySelector<HTMLElement>(".cap-note-text")!;
   const openBtn = el.querySelector<HTMLButtonElement>(".cap-open")!;
+  const sizeSelect = el.querySelector<HTMLSelectElement>(".cap-size")!;
   const markup = el.querySelector<HTMLInputElement>(".cap-markup")!;
   const markupHint = el.querySelector<HTMLElement>(".cap-markup-hint")!;
   const folderBox = el.querySelector<HTMLElement>(".cap-folder")!;
@@ -90,6 +107,7 @@ export function mountCaptureSettings(el: HTMLElement): void {
   const show = (s: CaptureSettings) => {
     error.hidden = true;
     keySelect.value = s.key;
+    sizeSelect.value = s.copySize;
     markup.checked = s.markup;
     markupHint.textContent = MARKUP_HINT;
     folderBox.hidden = !s.folderBlocked;
@@ -111,6 +129,14 @@ export function mountCaptureSettings(el: HTMLElement): void {
 
   keySelect.addEventListener("change", () => {
     invoke<CaptureSettings>("screenshot_set_capture_key", { key: keySelect.value })
+      .then(show)
+      .catch((e) => {
+        showError(e);
+        void refresh();
+      });
+  });
+  sizeSelect.addEventListener("change", () => {
+    invoke<CaptureSettings>("screenshot_set_copy_size", { size: sizeSelect.value })
       .then(show)
       .catch((e) => {
         showError(e);

@@ -49,6 +49,7 @@ const ops: Op[] = [];
 const redoOps: Op[] = [];
 let version = 0; // bumps on every change; compared with savedVersion to skip needless saves
 let savedVersion = 0;
+let copiedVersion = 0; // the version last put on the clipboard (the capture itself was copied)
 // Where the file on disk starts in the image's pixels: a save writes the cropped canvas, so OCR
 // boxes of the file are shifted by the crop's corner (see crop-text.ts).
 let savedOrigin = { x: 0, y: 0 };
@@ -539,17 +540,27 @@ async function writePng(): Promise<void> {
 }
 
 async function copy(): Promise<void> {
+  const at = version;
   render(false);
   const { data, width, height } = ctx.getImageData(0, 0, canvas.width, canvas.height);
   render();
   await invoke("screenshot_copy", new Uint8Array(data.buffer), {
     headers: { "x-width": String(width), "x-height": String(height) },
   });
+  copiedVersion = at;
   flash("Copied");
+}
+
+// Edits go to the clipboard by themselves: when the user leaves the editor (to paste
+// somewhere) and when it closes. Only once per change, so clipboard history gets one entry
+// per switch instead of one per stroke.
+async function autoCopy(): Promise<void> {
+  if (version !== copiedVersion) await copy();
 }
 
 async function done(): Promise<void> {
   await save();
+  await autoCopy().catch((e) => logError("copy on done", e));
   await invoke("screenshot_close");
 }
 
@@ -663,10 +674,14 @@ new ResizeObserver(() => {
   render();
 }).observe(stage);
 
-// The red close button saves too, so markup is never lost. Tauri waits for this handler,
+// The red close button saves (and copies) too, so markup is never lost. Tauri waits for this handler,
 // then closes the window (needs core:window:allow-destroy in capabilities/editor.json).
 void getCurrentWindow().onCloseRequested(async () => {
   await save().catch((e) => logError("save on close", e));
+  await autoCopy().catch((e) => logError("copy on close", e));
+});
+window.addEventListener("blur", () => {
+  autoCopy().catch((e) => logError("copy on leave", e));
 });
 
 // ---------- start ----------

@@ -192,6 +192,10 @@ const welcomeItems: GuideRow[] = [
 // "New in HL Desk" (What's new on the Updated line): rows per version. A later release adds an
 // entry; a version without one shows the newest entry.
 const whatsNew: Record<string, GuideRow[]> = {
+  "0.1.15": [
+    ["Click a screenshot to copy it", "The pencil opens the editor; edits copy by themselves", captureKeys, ICON_IMAGE, true],
+    ["Compress photos", "Header button: drop photos, get smaller copies", [], ICON_IMAGE, true],
+  ],
   "0.1.14": [
     ["Your own shortcuts", "Settings > Shortcuts, click one to change it", [], ICON_KEYBOARD, true],
   ],
@@ -285,6 +289,11 @@ welcomeDone.addEventListener("click", () => {
 document.getElementById("welcome-release-notes")!.addEventListener("click", () => {
   if (whatsNewVersion) openReleaseNotes(whatsNewVersion);
 });
+// Compress window (src-tauri/src/compress.rs): the header button.
+document.getElementById("compress-open")!.addEventListener("click", () => {
+  invoke("compress_open").catch(() => {});
+});
+
 // Translate window (src-tauri/src/translator.rs): the header button, as its shortcut (Settings > Shortcuts).
 document.getElementById("translator-open")!.addEventListener("click", () => {
   invoke("translator_open").catch(() => {});

@@ -1,6 +1,6 @@
 [package]
 name = "hl-desk"
-version = "0.1.14"
+version = "0.1.15"
 description = "HL Desk: clipboard history, screenshots and notes in the menu bar"
 edition = "2021"
 publish = false
@@ -19,6 +19,7 @@ tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-fs = "2.7"
 # Drag a file out of the window into another app (CrabNebula, macOS + Windows).
 tauri-plugin-drag = "2.1"
+tauri-plugin-dialog = "2"
 # One running copy; a second launch focuses it, or with --capture starts a capture.
 tauri-plugin-single-instance = "2.5"
 # Open at login (LaunchAgent on macOS, HKCU Run key on Windows); see settings.rs.
@@ -33,6 +34,8 @@ serde_json = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }
 # Screen capture (Tauri has no official plugin for it).
 xcap = "0.9"
+# Compress window (compress.rs): read common photo types and write JPEG. Same 0.25 as xcap uses.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 # Translation model downloads (translate.rs): the same reqwest and rustls (ring) set-up as
 # tauri-plugin-updater, plus sha256 to check every file against the pinned manifest.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }

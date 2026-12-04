@@ -1312,6 +1312,23 @@ fn copy_image(app: &AppHandle, item: &Item) -> Result<Option<i64>, String> {
     }
 }
 
+/// Puts files on the clipboard as files (they paste into a chat or email as attachments). Used
+/// by the Compress window (compress.rs); the watcher records it like any copy.
+pub(crate) fn copy_paths(app: &AppHandle, paths: &[String]) -> Result<(), String> {
+    #[cfg(windows)]
+    return win::write(owner_window(app), &win::file_formats(paths)).map(|_| ());
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        return mac::write_files(paths).map(|_| ());
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (app, paths);
+        Err("Copying files is not supported on this system".into())
+    }
+}
+
 /// Puts back the files that still exist; fails if none does.
 fn copy_files(app: &AppHandle, item: &Item) -> Result<Option<i64>, String> {
     let existing: Vec<String> = item.files.iter().filter(|p| file_present(p)).cloned().collect();

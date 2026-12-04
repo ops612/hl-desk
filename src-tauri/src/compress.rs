@@ -1,0 +1,288 @@
+//! Compress window (label "compress"): staff drop or choose photos and get smaller copies to
+//! send. Front end: compress.html, src/compress/. Capability: compress.json.
+//!
+//! Opened with the main window's Compress button (compress_open). Each image is read (EXIF
+//! rotation applied, transparency put on white), scaled so its longest side fits the level and
+//! saved as JPEG next to the original as "<name> (small).jpg". When that is not smaller than the
+//! original, nothing is written and the row says so. The original is never changed.
+
+use std::path::{Path, PathBuf};
+
+use image::{
+    codecs::jpeg::JpegEncoder, imageops::FilterType, DynamicImage, ImageDecoder, ImageReader,
+    RgbImage,
+};
+use serde::Serialize;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+use crate::applog;
+
+const LABEL: &str = "compress";
+
+/// Picture types it reads (lower case). Others get "not a picture HL Desk can read".
+const IMAGE_TYPES: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff"];
+/// Video types: listed so the row can say videos come in the next version.
+const VIDEO_TYPES: &[&str] = &["mp4", "mov", "m4v", "avi", "mkv", "wmv", "webm"];
+
+/// Longest side and JPEG quality for a level: "medium" (2560 px, 80) or "small" (1600 px, 70).
+fn level(name: &str) -> Option<(u32, u8)> {
+    match name {
+        "medium" => Some((2560, 80)),
+        "small" => Some((1600, 70)),
+        _ => None,
+    }
+}
+
+/// The size an image is scaled to so its longest side is at most `max` (never enlarged).
+fn fit(width: u32, height: u32, max: u32) -> (u32, u32) {
+    let long = width.max(height);
+    if long <= max {
+        return (width, height);
+    }
+    let scale = |v: u32| ((v as u64 * max as u64 + long as u64 / 2) / long as u64).max(1) as u32;
+    (scale(width), scale(height))
+}
+
+/// "<dir>/<stem> (small).jpg", or "(small 2)", "(small 3)"... when that name is taken.
+fn output_path(input: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    let dir = input.parent().unwrap_or(Path::new(""));
+    let stem = input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let mut n = 1;
+    loop {
+        let name = if n == 1 { format!("{stem} (small).jpg") } else { format!("{stem} (small {n}).jpg") };
+        let path = dir.join(name);
+        if !exists(&path) {
+            return path;
+        }
+        n += 1;
+    }
+}
+
+fn extension(path: &Path) -> String {
+    path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+/// One file's result, shown as a row.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Done {
+    input: String,
+    /// The smaller copy; None when nothing was written (see `note`).
+    output: Option<String>,
+    before: u64,
+    after: u64,
+    /// Why there is no copy, in words for staff.
+    note: Option<String>,
+}
+
+/// Puts transparent pixels on white (JPEG has no transparency).
+fn on_white(image: DynamicImage) -> RgbImage {
+    if !image.color().has_alpha() {
+        return image.into_rgb8();
+    }
+    let rgba = image.into_rgba8();
+    let mut out = RgbImage::new(rgba.width(), rgba.height());
+    for (o, p) in out.pixels_mut().zip(rgba.pixels()) {
+        let a = p[3] as u32;
+        for c in 0..3 {
+            o[c] = ((p[c] as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
+        }
+    }
+    out
+}
+
+fn compress_image(input: &Path, max: u32, quality: u8) -> Result<(PathBuf, u64), String> {
+    let mut decoder = ImageReader::open(input)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .into_decoder()
+        .map_err(|e| e.to_string())?;
+    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    image.apply_orientation(orientation);
+    let (w, h) = fit(image.width(), image.height(), max);
+    if (w, h) != (image.width(), image.height()) {
+        image = image.resize_exact(w, h, FilterType::Triangle);
+    }
+    let rgb = on_white(image);
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, quality)
+        .encode_image(&rgb)
+        .map_err(|e| e.to_string())?;
+    let output = output_path(input, |p| p.exists());
+    std::fs::write(&output, &jpeg).map_err(|e| e.to_string())?;
+    Ok((output, jpeg.len() as u64))
+}
+
+fn compress_one(path: &str, max: u32, quality: u8) -> Done {
+    let input = Path::new(path);
+    let before = std::fs::metadata(input).map(|m| m.len()).unwrap_or(0);
+    let done = |output: Option<String>, after: u64, note: Option<&str>| Done {
+        input: path.to_string(),
+        output,
+        before,
+        after,
+        note: note.map(str::to_string),
+    };
+    let ext = extension(input);
+    if VIDEO_TYPES.contains(&ext.as_str()) {
+        return done(None, 0, Some("Videos come in the next version."));
+    }
+    if !IMAGE_TYPES.contains(&ext.as_str()) {
+        return done(None, 0, Some("Not a picture HL Desk can read."));
+    }
+    match compress_image(input, max, quality) {
+        Ok((output, after)) if after >= before => {
+            let _ = std::fs::remove_file(&output);
+            applog::info(&format!("compress: {path} already small ({before} bytes)"));
+            done(None, before, Some("Already small, nothing to save."))
+        }
+        Ok((output, after)) => {
+            applog::info(&format!("compress: {path} {before} -> {after} bytes"));
+            done(Some(output.to_string_lossy().to_string()), after, None)
+        }
+        Err(e) => {
+            applog::error(&format!("compress: {path} failed: {e}"));
+            done(None, 0, Some("Could not read this picture."))
+        }
+    }
+}
+
+/// Compresses each file at `level` ("medium" or "small"), off the main thread.
+#[tauri::command]
+async fn compress_files(paths: Vec<String>, level: String) -> Result<Vec<Done>, String> {
+    let (max, quality) = self::level(&level).ok_or_else(|| format!("unknown level {level}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        paths.iter().map(|p| compress_one(p, max, quality)).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Puts a file on the clipboard as a file (pastes into a chat or email as an attachment).
+#[tauri::command]
+fn compress_copy(app: AppHandle, path: String) -> Result<(), String> {
+    crate::clipboard::copy_paths(&app, &[path])
+}
+
+/// Shows a file selected in Finder / File Explorer.
+#[tauri::command]
+fn compress_reveal(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let opened = std::process::Command::new("open").arg("-R").arg(&path).spawn();
+    #[cfg(target_os = "windows")]
+    let opened = std::process::Command::new("explorer.exe").arg(format!("/select,{path}")).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let opened = std::process::Command::new("xdg-open")
+        .arg(Path::new(&path).parent().unwrap_or(Path::new(".")))
+        .spawn();
+    opened.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Opens the window off the main thread (building a web view window on it can deadlock on
+/// Windows), or shows and focuses it when it exists.
+fn open_soon(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+            return;
+        }
+        let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("compress.html".into()))
+            .title("HL Desk Compress")
+            .inner_size(380.0, 480.0)
+            .min_inner_size(320.0, 360.0)
+            .center()
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(true)
+            .build();
+        match built {
+            Ok(window) => {
+                let _ = window.set_focus();
+                applog::info("compress: window created");
+            }
+            Err(e) => applog::error(&format!("compress: could not create the window: {e}")),
+        }
+    });
+}
+
+/// The main window's Compress button.
+#[tauri::command]
+fn compress_open(app: AppHandle) {
+    open_soon(&app);
+}
+
+pub fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![compress_open, compress_files, compress_copy, compress_reveal]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levels() {
+        assert_eq!(level("medium"), Some((2560, 80)));
+        assert_eq!(level("small"), Some((1600, 70)));
+        assert_eq!(level("huge"), None);
+    }
+
+    #[test]
+    fn fit_keeps_aspect_and_never_enlarges() {
+        assert_eq!(fit(800, 600, 1600), (800, 600));
+        assert_eq!(fit(4032, 3024, 1600), (1600, 1200));
+        assert_eq!(fit(3024, 4032, 2560), (1920, 2560));
+    }
+
+    #[test]
+    fn output_names_do_not_overwrite() {
+        let input = Path::new("photos").join("IMG_1.HEIC.png");
+        let taken = [Path::new("photos").join("IMG_1.HEIC (small).jpg")];
+        assert_eq!(output_path(&input, |_| false), Path::new("photos").join("IMG_1.HEIC (small).jpg"));
+        assert_eq!(
+            output_path(&input, |p| taken.iter().any(|t| t == p)),
+            Path::new("photos").join("IMG_1.HEIC (small 2).jpg")
+        );
+    }
+
+    #[test]
+    fn transparent_pixels_go_white() {
+        let mut rgba = image::RgbaImage::new(2, 1);
+        rgba.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+        rgba.put_pixel(1, 0, image::Rgba([10, 20, 30, 255]));
+        let rgb = on_white(DynamicImage::ImageRgba8(rgba));
+        assert_eq!(rgb.get_pixel(0, 0).0, [255, 255, 255]);
+        assert_eq!(rgb.get_pixel(1, 0).0, [10, 20, 30]);
+    }
+
+    #[test]
+    fn compresses_a_big_png_and_skips_videos() {
+        let dir = std::env::temp_dir().join(format!("hl-compress-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("shot.png");
+        // Noise, like a photo: PNG cannot shrink it much, JPEG can.
+        let mut seed: u32 = 1;
+        let img = image::RgbImage::from_fn(3000, 2000, |_, _| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let [r, g, b, _] = seed.to_le_bytes();
+            image::Rgb([r, g, b])
+        });
+        img.save(&input).unwrap();
+        let done = compress_one(input.to_str().unwrap(), 1600, 70);
+        let out = PathBuf::from(done.output.expect("a smaller copy"));
+        assert!(done.after < done.before);
+        let back = image::open(&out).unwrap();
+        assert_eq!((back.width(), back.height()), (1600, 1067));
+        assert!(input.exists());
+        let video = compress_one(dir.join("clip.mp4").to_str().unwrap(), 1600, 70);
+        assert!(video.output.is_none() && video.note.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
