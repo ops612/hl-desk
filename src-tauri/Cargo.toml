@@ -19,7 +19,7 @@ tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-fs = "2.7"
 # Drag a file out of the window into another app (CrabNebula, macOS + Windows).
 tauri-plugin-drag = "2.1"
-tauri-plugin-dialog = "2"
+tauri-plugin-dialog = "~2.8"
 # One running copy; a second launch focuses it, or with --capture starts a capture.
 tauri-plugin-single-instance = "2.5"
 # Open at login (LaunchAgent on macOS, HKCU Run key on Windows); see settings.rs.
