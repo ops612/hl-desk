@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, DynamicImage, GrayImage, RgbImage};
-use lopdf::{Document, Object, ObjectId};
+use lopdf::{Document, Object, ObjectId, Stream};
 
 /// Longest side and JPEG quality of the pictures for a level.
 pub fn settings(level: &str) -> (u32, u8) {
@@ -95,24 +95,13 @@ struct Redone {
     width: u32,
     height: u32,
     gray: bool,
+    /// The soft mask's id and its new grey pixels (same size as the picture).
+    mask: Option<(ObjectId, Vec<u8>)>,
 }
 
-fn redo(doc: &Document, id: ObjectId, max: u32, quality: u8) -> Option<Redone> {
-    let stream = doc.get_object(id).ok()?.as_stream().ok()?;
+/// The pixels of a picture stream: `n` colour components (1 or 3), 8 bits each.
+fn pixels(doc: &Document, stream: &Stream, width: u32, height: u32, n: u8) -> Option<DynamicImage> {
     let dict = &stream.dict;
-    if dict.get(b"Subtype").ok()?.as_name().ok()? != b"Image" {
-        return None;
-    }
-    if dict.get(b"ImageMask").and_then(|o| o.as_bool()).unwrap_or(false)
-        || dict.has(b"Mask")
-        || dict.has(b"Decode")
-        || dict.get(b"BitsPerComponent").ok()?.as_i64().ok()? != 8
-    {
-        return None;
-    }
-    let width = u32::try_from(dict.get(b"Width").ok()?.as_i64().ok()?).ok()?;
-    let height = u32::try_from(dict.get(b"Height").ok()?.as_i64().ok()?).ok()?;
-    let n = components(doc, dict.get(b"ColorSpace").ok()?)?;
     let image = match single_filter(dict)?.as_deref() {
         Some(b"DCTDecode") => {
             let img = image::load_from_memory_with_format(&stream.content, image::ImageFormat::Jpeg).ok()?;
@@ -138,7 +127,12 @@ fn redo(doc: &Document, id: ObjectId, max: u32, quality: u8) -> Option<Redone> {
                     {
                         return None;
                     }
-                    raw = unpredict_png(&raw, width as usize * n as usize, n as usize)?;
+                    // Some readers undo the row filters already: only undo them while the
+                    // filter bytes are still there (one extra byte per row).
+                    let row = width as usize * n as usize;
+                    if raw.len() == height as usize * (row + 1) {
+                        raw = unpredict_png(&raw, row, n as usize)?;
+                    }
                 } else if predictor != 1 {
                     return None; // TIFF predictor: left alone
                 }
@@ -154,6 +148,40 @@ fn redo(doc: &Document, id: ObjectId, max: u32, quality: u8) -> Option<Redone> {
         }
         _ => return None,
     };
+    Some(image)
+}
+
+/// Width and height of a picture stream.
+fn size_of(dict: &lopdf::Dictionary) -> Option<(u32, u32)> {
+    let width = u32::try_from(dict.get(b"Width").ok()?.as_i64().ok()?).ok()?;
+    let height = u32::try_from(dict.get(b"Height").ok()?.as_i64().ok()?).ok()?;
+    Some((width, height))
+}
+
+/// The soft mask (transparency) a picture points to, if any.
+fn smask_id(dict: &lopdf::Dictionary) -> Option<ObjectId> {
+    match dict.get(b"SMask") {
+        Ok(Object::Reference(id)) => Some(*id),
+        _ => None,
+    }
+}
+
+fn redo(doc: &Document, id: ObjectId, max: u32, quality: u8) -> Option<Redone> {
+    let stream = doc.get_object(id).ok()?.as_stream().ok()?;
+    let dict = &stream.dict;
+    if dict.get(b"Subtype").ok()?.as_name().ok()? != b"Image" {
+        return None;
+    }
+    if dict.get(b"ImageMask").and_then(|o| o.as_bool()).unwrap_or(false)
+        || dict.has(b"Mask")
+        || dict.has(b"Decode")
+        || dict.get(b"BitsPerComponent").ok()?.as_i64().ok()? != 8
+    {
+        return None;
+    }
+    let (width, height) = size_of(dict)?;
+    let n = components(doc, dict.get(b"ColorSpace").ok()?)?;
+    let image = pixels(doc, stream, width, height, n)?;
     let long = width.max(height);
     let image = if long > max {
         let scale = |v: u32| ((v as u64 * max as u64 + long as u64 / 2) / long as u64).max(1) as u32;
@@ -172,7 +200,23 @@ fn redo(doc: &Document, id: ObjectId, max: u32, quality: u8) -> Option<Redone> {
     if jpeg.len() >= stream.content.len() {
         return None;
     }
-    Some(Redone { jpeg, width: image.width(), height: image.height(), gray })
+    let (nw, nh) = (image.width(), image.height());
+    // Its transparency mask is scaled to the same size (kept lossless), or the picture is left
+    // alone: a picture and its mask of different sizes show badly in some viewers.
+    let mask = match smask_id(dict) {
+        None => None,
+        Some(mid) => {
+            let ms = doc.get_object(mid).ok()?.as_stream().ok()?;
+            if ms.dict.has(b"Matte") || ms.dict.get(b"BitsPerComponent").ok()?.as_i64().ok()? != 8 {
+                return None;
+            }
+            let (mw, mh) = size_of(&ms.dict)?;
+            let m = pixels(doc, ms, mw, mh, 1)?;
+            let m = if (mw, mh) == (nw, nh) { m } else { m.resize_exact(nw, nh, FilterType::Triangle) };
+            Some((mid, m.to_luma8().into_raw()))
+        }
+    };
+    Some(Redone { jpeg, width: nw, height: nh, gray, mask })
 }
 
 /// Writes a smaller copy of `input` to `output`. Returns how many pictures were redone.
@@ -183,9 +227,35 @@ pub fn compress(input: &Path, output: &Path, level: &str) -> Result<usize, Strin
         return Err("password-protected".into());
     }
     let ids: Vec<ObjectId> = doc.objects.keys().copied().collect();
+    // Masks are redone with their picture, never on their own; a mask two pictures share is
+    // left alone with both pictures.
+    let mut masks: std::collections::HashMap<ObjectId, usize> = std::collections::HashMap::new();
+    for mid in doc.objects.values().filter_map(|o| o.as_stream().ok()).filter_map(|s| smask_id(&s.dict)) {
+        *masks.entry(mid).or_default() += 1;
+    }
     let mut done = 0;
     for id in ids {
+        let shared_mask = doc
+            .get_object(id)
+            .ok()
+            .and_then(|o| o.as_stream().ok())
+            .and_then(|s| smask_id(&s.dict))
+            .is_some_and(|mid| masks.get(&mid).copied().unwrap_or(0) > 1);
+        if masks.contains_key(&id) || shared_mask {
+            continue;
+        }
         let Some(new) = redo(&doc, id, max, quality) else { continue };
+        if let Some((mid, grey)) = &new.mask {
+            if let Ok(Object::Stream(ms)) = doc.get_object_mut(*mid) {
+                ms.dict.remove(b"Filter");
+                ms.dict.remove(b"DecodeParms");
+                ms.dict.set("Width", Object::Integer(new.width as i64));
+                ms.dict.set("Height", Object::Integer(new.height as i64));
+                ms.set_content(grey.clone());
+                ms.allows_compression = true;
+                let _ = ms.compress();
+            }
+        }
         if let Ok(Object::Stream(stream)) = doc.get_object_mut(id) {
             let dict = &mut stream.dict;
             dict.set("Filter", Object::Name(b"DCTDecode".to_vec()));
@@ -235,6 +305,17 @@ mod tests {
             pixels,
         );
         image.compress().unwrap();
+        // A transparency mask at a different size than the picture.
+        let mut mask = Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 1200i64, "Height" => 800i64,
+                "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8i64,
+            },
+            vec![200u8; 1200 * 800],
+        );
+        mask.compress().unwrap();
+        let mask_id = doc.add_object(mask);
+        image.dict.set("SMask", Object::Reference(mask_id));
         let image_id = doc.add_object(image);
         let content = doc.add_object(Stream::new(dictionary! {}, b"q 600 0 0 400 0 0 cm /Im0 Do Q".to_vec()));
         let pages_id = doc.new_object_id();
@@ -277,9 +358,16 @@ mod tests {
             .objects
             .values()
             .filter_map(|o| o.as_stream().ok())
-            .find(|s| s.dict.get(b"Subtype").and_then(|n| n.as_name()).ok() == Some(b"Image".as_slice()))
+            .find(|s| {
+                s.dict.get(b"Subtype").and_then(|n| n.as_name()).ok() == Some(b"Image".as_slice())
+                    && s.dict.get(b"ColorSpace").and_then(|n| n.as_name()).ok() == Some(b"DeviceRGB".as_slice())
+            })
             .unwrap();
         assert_eq!(picture.dict.get(b"Width").unwrap().as_i64().unwrap(), 1400);
+        let mask = back.get_object(smask_id(&picture.dict).unwrap()).unwrap().as_stream().unwrap();
+        assert_eq!(mask.dict.get(b"Width").unwrap().as_i64().unwrap(), 1400);
+        assert_eq!(mask.dict.get(b"Height").unwrap().as_i64().unwrap(), 933);
+        assert_eq!(mask.decompressed_content().unwrap().len(), 1400 * 933);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
