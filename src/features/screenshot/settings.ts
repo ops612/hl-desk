@@ -72,12 +72,12 @@ export function mountCaptureSettings(el: HTMLElement): void {
     <div class="setting">
       <span>Copy size</span>
       <select class="select cap-size" aria-label="Copy size">
-        <option value="full">Full</option>
-        <option value="medium">Medium</option>
+        <option value="full">Full (no change)</option>
+        <option value="medium">Medium (recommended)</option>
         <option value="small">Small</option>
       </select>
     </div>
-    <p class="hint">Smaller copies paste as smaller files. Medium: longest side up to 1920 px. Small: up to 1280 px.</p>
+    <p class="hint">Smaller copies paste as smaller files. Full keeps every detail; Small is best for chats.</p>
     <label class="setting">
       <span>Mark up in HL Desk after a device screenshot</span>
       <input class="switch cap-markup" type="checkbox" role="switch" />
