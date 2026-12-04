@@ -101,7 +101,7 @@ async function compress(paths: string[]): Promise<void> {
 drop.addEventListener("click", async () => {
   const picked = await open({
     multiple: true,
-    filters: [{ name: "Photos", extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"] }],
+    filters: [{ name: "Photos", extensions: ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"] }],
   });
   if (picked) await compress(Array.isArray(picked) ? picked : [picked]);
 });

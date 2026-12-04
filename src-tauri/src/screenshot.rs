@@ -1017,6 +1017,9 @@ fn screenshot_copy(app: AppHandle, request: Request<'_>) -> Res<()> {
     let InvokeBody::Raw(rgba) = request.body() else {
         return Err("expected RGBA bytes".into());
     };
+    if rgba.len() != width as usize * height as usize * 4 {
+        return Err("image size does not match".into());
+    }
     let image = RgbaImage::from_raw(width, height, rgba.to_vec())
         .ok_or("image size does not match")?;
     copy_image(&app, image)

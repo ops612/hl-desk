@@ -20,7 +20,8 @@ use crate::applog;
 const LABEL: &str = "compress";
 
 /// Picture types it reads (lower case). Others get "not a picture HL Desk can read".
-const IMAGE_TYPES: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff"];
+/// GIFs are left alone: a JPEG would keep only the first frame of an animation.
+const IMAGE_TYPES: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"];
 /// Video types: listed so the row can say videos come in the next version.
 const VIDEO_TYPES: &[&str] = &["mp4", "mov", "m4v", "avi", "mkv", "wmv", "webm"];
 
@@ -56,6 +57,14 @@ fn output_path(input: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
         }
         n += 1;
     }
+}
+
+/// A result of this window: "<stem> (small)" or "<stem> (small N)".
+fn is_small_copy(path: &Path) -> bool {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let Some(open) = stem.rfind(" (small") else { return false };
+    let rest = &stem[open + " (small".len()..];
+    rest == ")" || rest.strip_prefix(' ').and_then(|r| r.strip_suffix(')')).is_some_and(|n| n.parse::<u32>().is_ok())
 }
 
 fn extension(path: &Path) -> String {
@@ -129,6 +138,12 @@ fn compress_one(path: &str, max: u32, quality: u8) -> Done {
     if VIDEO_TYPES.contains(&ext.as_str()) {
         return done(None, 0, Some("Videos come in the next version."));
     }
+    if ext == "gif" {
+        return done(None, 0, Some("GIFs are kept as they are (they may move)."));
+    }
+    if is_small_copy(input) {
+        return done(None, 0, Some("Already a small copy."));
+    }
     if !IMAGE_TYPES.contains(&ext.as_str()) {
         return done(None, 0, Some("Not a picture HL Desk can read."));
     }
@@ -171,8 +186,13 @@ fn compress_copy(app: AppHandle, path: String) -> Result<(), String> {
 fn compress_reveal(path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let opened = std::process::Command::new("open").arg("-R").arg(&path).spawn();
+    // raw_arg: explorer.exe does not understand Rust's quoting of the whole "/select,<path>"
+    // argument and opens a default folder when the path has a space.
     #[cfg(target_os = "windows")]
-    let opened = std::process::Command::new("explorer.exe").arg(format!("/select,{path}")).spawn();
+    let opened = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn()
+    };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let opened = std::process::Command::new("xdg-open")
         .arg(Path::new(&path).parent().unwrap_or(Path::new(".")))
@@ -248,6 +268,14 @@ mod tests {
             output_path(&input, |p| taken.iter().any(|t| t == p)),
             Path::new("photos").join("IMG_1.HEIC (small 2).jpg")
         );
+    }
+
+    #[test]
+    fn small_copies_are_recognised() {
+        assert!(is_small_copy(Path::new("a (small).jpg")));
+        assert!(is_small_copy(Path::new("a b (small 12).jpg")));
+        assert!(!is_small_copy(Path::new("a (smaller).jpg")));
+        assert!(!is_small_copy(Path::new("IMG_1.jpg")));
     }
 
     #[test]

@@ -77,7 +77,7 @@ export function mountCaptureSettings(el: HTMLElement): void {
         <option value="small">Small</option>
       </select>
     </div>
-    <p class="hint">Smaller copies paste as smaller files. Medium: up to 1920 px wide. Small: up to 1280 px.</p>
+    <p class="hint">Smaller copies paste as smaller files. Medium: longest side up to 1920 px. Small: up to 1280 px.</p>
     <label class="setting">
       <span>Mark up in HL Desk after a device screenshot</span>
       <input class="switch cap-markup" type="checkbox" role="switch" />
