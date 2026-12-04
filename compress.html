@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HL Desk Compress</title>
+  </head>
+  <body class="cw-page">
+    <header class="app-header" data-tauri-drag-region>
+      <span class="wordmark" data-tauri-drag-region>
+        <!-- The tray icon's mark, as in the main window header. -->
+        <svg class="wordmark-logo" width="16" height="16" viewBox="0 0 16 16" role="img" aria-label="HL">
+          <rect width="16" height="16" rx="3.5" fill="#2F4CC8" />
+          <path d="M2 4h2v3h2V4h2v8H6V9H4v3H2zM10 4h2v6h2v2h-4z" fill="#fff" />
+        </svg>COMPRESS</span>
+      <span class="header-actions">
+        <button class="icon-btn" id="close" type="button" aria-label="Close" title="Close">
+          <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor"
+            stroke-width="1.5" stroke-linecap="round"><path d="M3 3l8 8M11 3l-8 8" /></svg>
+        </button>
+      </span>
+    </header>
+
+    <div class="cw-body">
+      <div class="cw-level" role="radiogroup" aria-label="Size">
+        <label><input type="radio" name="level" value="large" /> Large <span class="hint">every detail kept, lighter file</span></label>
+        <label><input type="radio" name="level" value="medium" checked /> Medium <span class="hint">sharp on any screen</span></label>
+        <label><input type="radio" name="level" value="small" /> Small <span class="hint">smallest, for chats</span></label>
+      </div>
+      <button class="cw-drop" id="drop" type="button">
+        <span class="cw-drop-title">Drop photos, videos or PDFs here</span>
+        <span class="hint">or click to choose</span>
+      </button>
+      <ul class="cw-list" id="list" aria-live="polite"></ul>
+    </div>
+
+    <footer class="footer cw-footer">Saved next to the original as “name (small)” · drag a row to share</footer>
+    <script type="module" src="/src/compress/main.ts"></script>
+  </body>
+</html>

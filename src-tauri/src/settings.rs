@@ -38,6 +38,9 @@ struct Stored {
     /// e.g. {"capture": "Ctrl+Alt+KeyS"}. Only changed ones are kept; missing means the default.
     /// Used by shortcuts.rs.
     shortcuts: BTreeMap<String, String>,
+    /// Screenshot copies: "full", "medium" (longest side 1920 px) or "small" (1280 px). Used
+    /// by screenshot.rs whenever it puts a screenshot on the clipboard.
+    copy_size: String,
 }
 
 impl Default for Stored {
@@ -50,6 +53,7 @@ impl Default for Stored {
             offline_voice: false,
             ai_translate: true,
             shortcuts: BTreeMap::new(),
+            copy_size: "medium".into(),
         }
     }
 }
@@ -178,6 +182,15 @@ pub fn markup_after_shot(app: &AppHandle) -> bool {
 
 pub fn set_markup_after_shot(app: &AppHandle, on: bool) -> Result<(), String> {
     update(app, |s| s.markup_after_shot = on)
+}
+
+/// Size of screenshot copies: "full", "medium" or "small"; read by screenshot.rs.
+pub fn copy_size(app: &AppHandle) -> String {
+    load(app).copy_size
+}
+
+pub fn set_copy_size(app: &AppHandle, size: &str) -> Result<(), String> {
+    update(app, |s| s.copy_size = size.to_string())
 }
 
 /// The translate card's last manual pick for text in `script`; read by translate.rs.

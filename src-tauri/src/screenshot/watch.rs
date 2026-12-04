@@ -91,7 +91,7 @@ fn watch(app: AppHandle) {
     // SAFETY: GetClipboardSequenceNumber only reads a counter; it needs no open clipboard.
     let seq = || unsafe { GetClipboardSequenceNumber() };
     let mut last_seq = seq();
-    let mut last_hash: Option<u64> = None;
+    let mut seen = Seen::default();
     loop {
         thread::sleep(Duration::from_millis(500));
         if seq() == last_seq {
@@ -107,6 +107,22 @@ fn watch(app: AppHandle) {
         let has_image =
             IMAGE_FORMATS.iter().any(|&f| unsafe { IsClipboardFormatAvailable(f) } != 0);
         if !has_image {
+            continue;
+        }
+        // Every clipboard image is remembered, whoever put it there: picking an older one again
+        // from Win+V (which Windows writes back as svchost.exe, like Win+Shift+S) is not a new
+        // screenshot and must not be offered.
+        let image = match app.clipboard().read_image() {
+            Ok(image) => image,
+            Err(e) => {
+                applog::warn(&format!("device shot: could not read the clipboard image: {e}"));
+                continue;
+            }
+        };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        image.rgba().hash(&mut hasher);
+        if !seen.add(hasher.finish()) {
+            applog::info("device shot: clipboard image seen before (Win+V or a copy again), skipped");
             continue;
         }
         if own_write_recent() {
@@ -146,20 +162,6 @@ fn watch(app: AppHandle) {
                 }
             }
         }
-        let image = match app.clipboard().read_image() {
-            Ok(image) => image,
-            Err(e) => {
-                applog::warn(&format!("device shot: could not read the clipboard image: {e}"));
-                continue;
-            }
-        };
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        image.rgba().hash(&mut hasher);
-        let hash = hasher.finish();
-        if last_hash == Some(hash) {
-            continue; // the same image again
-        }
-        last_hash = Some(hash);
         applog::info(&format!(
             "device shot: new clipboard image {}x{}",
             image.width(),
@@ -169,6 +171,28 @@ fn watch(app: AppHandle) {
             Ok(png) => super::toast::offer(&app, png),
             Err(e) => applog::error(&format!("device shot: could not encode the image: {e}")),
         }
+    }
+}
+
+/// Hashes of the last clipboard images (as many as Win+V keeps, 25, plus room), oldest first.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Default)]
+struct Seen(std::collections::VecDeque<u64>);
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Seen {
+    const KEEP: usize = 50;
+
+    /// Remembers `hash`; false when it was already among the last KEEP images.
+    fn add(&mut self, hash: u64) -> bool {
+        if self.0.contains(&hash) {
+            return false;
+        }
+        if self.0.len() == Self::KEEP {
+            self.0.pop_front();
+        }
+        self.0.push_back(hash);
+        true
     }
 }
 
@@ -363,3 +387,20 @@ fn watch(app: AppHandle) {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn watch(_app: AppHandle) {}
+
+#[cfg(test)]
+mod tests {
+    use super::Seen;
+
+    #[test]
+    fn an_image_picked_again_is_not_new() {
+        let mut seen = Seen::default();
+        assert!(seen.add(1));
+        assert!(seen.add(2));
+        assert!(!seen.add(1), "Win+V picking the first image again");
+        for h in 3..=60 {
+            seen.add(h);
+        }
+        assert!(seen.add(1), "forgotten after KEEP newer images");
+    }
+}

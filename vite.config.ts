@@ -13,7 +13,7 @@ export default defineConfig({
     target: ["es2021", "safari15", "chrome105"],
     outDir: "dist",
     rolldownOptions: {
-      input: { main: "index.html", editor: "editor.html", overlay: "overlay.html", toast: "toast.html", translate: "translate.html", translator: "translator.html" },
+      input: { main: "index.html", editor: "editor.html", overlay: "overlay.html", toast: "toast.html", translate: "translate.html", translator: "translator.html", compress: "compress.html" },
     },
   },
 });

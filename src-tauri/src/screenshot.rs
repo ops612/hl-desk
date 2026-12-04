@@ -38,7 +38,7 @@ use tauri::{
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use xcap::image::{
     codecs::png::{CompressionType, FilterType, PngEncoder},
-    ExtendedColorType, ImageEncoder,
+    ExtendedColorType, ImageEncoder, RgbaImage,
 };
 
 use crate::{applog, db};
@@ -394,11 +394,46 @@ fn add_shot(app: &AppHandle, path: &std::path::Path, created: i64, edit: bool) -
 /// Puts a capture file on the clipboard as an image.
 fn copy_shot(app: &AppHandle, path: &std::path::Path) -> Res<()> {
     let image = xcap::image::open(path).map_err(err)?.into_rgba8();
-    let (width, height) = image.dimensions();
+    copy_image(app, image)
+}
+
+/// Longest side of a screenshot copy for the "Copy size" setting; None keeps every pixel.
+fn copy_limit(size: &str) -> Option<u32> {
+    match size {
+        "medium" => Some(1920),
+        "small" => Some(1280),
+        _ => None,
+    }
+}
+
+/// The size an image of `width` x `height` is copied at so its longest side is at most `max`
+/// (aspect kept, never enlarged, at least 1 px).
+fn fit_within(width: u32, height: u32, max: Option<u32>) -> (u32, u32) {
+    let Some(max) = max else { return (width, height) };
+    let long = width.max(height);
+    if long <= max {
+        return (width, height);
+    }
+    let scale = |v: u32| ((v as u64 * max as u64 + long as u64 / 2) / long as u64).max(1) as u32;
+    (scale(width), scale(height))
+}
+
+/// Puts a screenshot on the clipboard, scaled down to the "Copy size" setting. A clipboard
+/// image is raw pixels and the app it is pasted into picks the file format, so fewer pixels is
+/// what makes the pasted file smaller.
+fn copy_image(app: &AppHandle, image: RgbaImage) -> Res<()> {
+    let (w, h) = image.dimensions();
+    let (cw, ch) = fit_within(w, h, copy_limit(&crate::settings::copy_size(app)));
+    let image = if (cw, ch) == (w, h) {
+        image
+    } else {
+        applog::info(&format!("copy: {w}x{h} scaled to {cw}x{ch}"));
+        xcap::image::imageops::resize(&image, cw, ch, xcap::image::imageops::FilterType::Triangle)
+    };
     // Our own copy: the device-screenshot watcher must not offer it back.
     watch::mark_own_write();
     app.clipboard()
-        .write_image(&Image::new(image.as_raw(), width, height))
+        .write_image(&Image::new(image.as_raw(), cw, ch))
         .map_err(err)
 }
 
@@ -985,11 +1020,18 @@ fn screenshot_copy(app: AppHandle, request: Request<'_>) -> Res<()> {
     if rgba.len() != width as usize * height as usize * 4 {
         return Err("image size does not match".into());
     }
-    // Our own copy: the device-screenshot watcher must not offer it back.
-    watch::mark_own_write();
-    app.clipboard()
-        .write_image(&Image::new(rgba, width, height))
-        .map_err(err)
+    let image = RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or("image size does not match")?;
+    copy_image(&app, image)
+}
+
+/// Copies a saved screenshot (a gallery click) to the clipboard.
+#[tauri::command]
+async fn screenshot_copy_shot(app: AppHandle, id: i64) -> Res<()> {
+    let shot = get(&app, id)?;
+    copy_shot(&app, std::path::Path::new(&shot.path))?;
+    applog::info(&format!("gallery: copied shot {id}"));
+    Ok(())
 }
 
 /// Closes the editor window that calls it.
@@ -1012,6 +1054,8 @@ struct CaptureSettings {
     markup: bool,
     /// macOS: mark up is on but the screenshot folder cannot be read (Desktop access refused).
     folder_blocked: bool,
+    /// "Copy size": "full", "medium" or "small".
+    copy_size: String,
 }
 
 fn capture_settings(app: &AppHandle) -> CaptureSettings {
@@ -1021,6 +1065,7 @@ fn capture_settings(app: &AppHandle) -> CaptureSettings {
         device_key: keys::status(app),
         markup,
         folder_blocked: markup && watch::folder_blocked(),
+        copy_size: crate::settings::copy_size(app),
     }
 }
 
@@ -1056,6 +1101,17 @@ async fn screenshot_set_markup(app: AppHandle, on: bool) -> Res<CaptureSettings>
     }
     watch::set_on(on);
     applog::info(&format!("settings: mark up after a device screenshot is now {on}"));
+    Ok(capture_settings(&app))
+}
+
+/// Chooses the size screenshots are copied at ("full", "medium" or "small").
+#[tauri::command]
+async fn screenshot_set_copy_size(app: AppHandle, size: String) -> Res<CaptureSettings> {
+    if copy_limit(&size).is_none() && size != "full" {
+        return Err(format!("unknown copy size {size}"));
+    }
+    crate::settings::set_copy_size(&app, &size)?;
+    applog::info(&format!("settings: copy size is now {size}"));
     Ok(capture_settings(&app))
 }
 
@@ -1142,10 +1198,12 @@ pub fn commands() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         screenshot_open,
         screenshot_save,
         screenshot_copy,
+        screenshot_copy_shot,
         screenshot_close,
         screenshot_capture_settings,
         screenshot_set_capture_key,
         screenshot_set_markup,
+        screenshot_set_copy_size,
         screenshot_open_files_settings,
         screenshot_open_key_settings,
         screenshot_toast_image,
@@ -1153,4 +1211,25 @@ pub fn commands() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         screenshot_toast_show,
         screenshot_toast_close
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_sizes() {
+        assert_eq!(copy_limit("full"), None);
+        assert_eq!(copy_limit("medium"), Some(1920));
+        assert_eq!(copy_limit("small"), Some(1280));
+    }
+
+    #[test]
+    fn fit_within_keeps_small_images_and_the_aspect() {
+        assert_eq!(fit_within(800, 600, Some(1920)), (800, 600));
+        assert_eq!(fit_within(3840, 2160, None), (3840, 2160));
+        assert_eq!(fit_within(3840, 2160, Some(1920)), (1920, 1080));
+        assert_eq!(fit_within(1000, 3000, Some(1280)), (427, 1280));
+        assert_eq!(fit_within(5000, 1, Some(1280)), (1280, 1));
+    }
 }

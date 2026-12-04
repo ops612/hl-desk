@@ -36,6 +36,19 @@
   position: absolute; right: 6px; bottom: 6px; padding: 0 6px; border-radius: var(--radius-sm);
   background: rgb(255 255 255 / 90%); color: var(--muted); font-size: 11px;
 }
+.shot-item { position: relative; }
+.shot-item .shot-card { width: 100%; }
+.shot-copied {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: rgb(255 255 255 / 80%); color: var(--indigo); font-weight: 600;
+}
+.shot-copied[hidden] { display: none; }
+.shot-edit {
+  position: absolute; top: 6px; right: 6px; display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: rgb(255 255 255 / 92%); color: var(--ink); cursor: pointer;
+}
+.shot-edit:hover { border-color: var(--indigo); color: var(--indigo); }
 .shot-empty { grid-column: 1 / -1; margin: 40px 0 0; color: var(--muted); text-align: center; line-height: 1.8; }
 /* The Screen Recording card (permission.css draws it). */
 .shot-perm { flex: none; margin: 0 var(--inset) 8px; }

@@ -1,6 +1,6 @@
 [package]
 name = "hl-desk"
-version = "0.1.14"
+version = "0.1.15"
 description = "HL Desk: clipboard history, screenshots and notes in the menu bar"
 edition = "2021"
 publish = false
@@ -19,6 +19,7 @@ tauri-plugin-clipboard-manager = "2.5"
 tauri-plugin-fs = "2.7"
 # Drag a file out of the window into another app (CrabNebula, macOS + Windows).
 tauri-plugin-drag = "2.1"
+tauri-plugin-dialog = "~2.8"
 # One running copy; a second launch focuses it, or with --capture starts a capture.
 tauri-plugin-single-instance = "2.5"
 # Open at login (LaunchAgent on macOS, HKCU Run key on Windows); see settings.rs.
@@ -33,6 +34,10 @@ serde_json = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }
 # Screen capture (Tauri has no official plugin for it).
 xcap = "0.9"
+# Compress window (compress.rs): read common photo types and write JPEG. Same 0.25 as xcap uses.
+# Compress window PDFs (compress/pdf.rs): rewrite the pictures inside.
+lopdf = { version = "0.48", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 # Translation model downloads (translate.rs): the same reqwest and rustls (ring) set-up as
 # tauri-plugin-updater, plus sha256 to check every file against the pinned manifest.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
@@ -62,7 +67,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Text recognition (ocr.rs): Windows.Media.Ocr (same windows version as already in Cargo.lock).
-windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "System_UserProfile"] }
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Storage_Streams", "System_UserProfile"] }
 windows-future = "0.3"
 # Offline voice to text (voice.rs, Windows only): whisper.cpp built from source with cmake
 # (whisper-rs: Unlicense; whisper.cpp: MIT) and the default microphone through cpal (Apache-2.0).

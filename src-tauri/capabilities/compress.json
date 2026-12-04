@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "compress",
+  "description": "The Compress window (label compress, created in compress.rs). core:default gives it the drag-and-drop event with file paths; hide (Esc, close) and start-dragging (header) are its window calls; dialog:allow-open is Choose files; drag:default lets a result row be dragged out as a file. Its compress_* commands are app commands, not ACL-checked while the app defines no app manifest (build.rs).",
+  "windows": ["compress"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-hide",
+    "core:window:allow-start-dragging",
+    "dialog:allow-open",
+    "drag:default"
+  ]
+}
