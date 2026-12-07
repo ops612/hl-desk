@@ -46,6 +46,17 @@ https://mozilla.org/MPL/2.0/.
   `src-tauri/src/voice.rs` (`MODEL_URL`, `MODEL`).
 - **cpal** (microphone input): Apache License 2.0, https://github.com/RustAudio/cpal
 
+## Sign PDF
+
+- **PDF.js** (`pdfjs-dist`, shows the pages; its character maps, standard fonts, ICC profiles and
+  wasm decoders are copied into the app under `pdfjs/`): Apache License 2.0, Copyright Mozilla
+  Foundation, https://github.com/mozilla/pdf.js. The wasm decoders keep their own licences
+  (OpenJPEG BSD-2-Clause, PDFium jbig2 BSD-3-Clause, qcms and QuickJS MIT), shipped next to them as
+  `LICENSE_*`.
+- **pdf-lib** (draws the signature, chop and text into the saved copy): MIT License, Copyright (c)
+  2019 Andrew Dillon, https://github.com/Hopding/pdf-lib; with its dependencies pako (MIT, zlib),
+  @pdf-lib/standard-fonts and @pdf-lib/upng (MIT) and tslib (0BSD).
+
 ## Font
 
 IBM Plex Sans, SIL Open Font License 1.1, bundled through `@fontsource/ibm-plex-sans`.

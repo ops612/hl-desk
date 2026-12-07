@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "sign",
+  "description": "The Sign PDF window (label sign, created in sign.rs). core:default gives it the drag-and-drop event with file paths and the close-requested event; destroy closes it after the unsaved-changes question; dialog:allow-open is Open PDF and Add picture; drag:default lets the signed copy be dragged out as a file. Its sign_* commands (and compress_copy, compress_reveal for Copy and Show) are app commands, not ACL-checked while the app defines no app manifest (build.rs).",
+  "windows": ["sign"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-destroy",
+    "dialog:allow-open",
+    "drag:default"
+  ]
+}

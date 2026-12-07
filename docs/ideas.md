@@ -6,7 +6,7 @@ Beyond the director's three requirements, so parked on 2026-11-17. Research for 
 |---|------|---------|--------|-------|
 | 1 | Paste into the app you were in (Enter pastes, not just copies) | Maccy, Raycast, Ditto | M | macOS needs Accessibility permission |
 | 2 | Expand to a bigger, resizable window (notes and history) | NSPopover detach, Raycast | M | |
-| 3 | Arrow, box, text, blur, highlight in the editor | Snagit, CleanShot, Shottr | M | arrow and blur are the most used |
+| 3 | Box, text, blur, highlight in the editor (arrow and circle built in 0.1.16) | Snagit, CleanShot, Shottr | M | blur is the most used left |
 | 4 | Images in clipboard history | Paste, Raycast, Ditto | M | storage size |
 | 5 | Floating note window that stays on top | Raycast Notes, Tot | M | |
 | 6 | To-do checkboxes and simple formatting in notes | Raycast Notes | M | |
