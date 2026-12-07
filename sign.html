@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HL Desk Sign PDF</title>
+  </head>
+  <body class="sg-page">
+    <header class="sg-bar">
+      <button class="btn" id="open" type="button" title="Open a PDF (Ctrl+O)">Open PDF</button>
+      <span class="sg-name" id="name">No PDF open</span>
+      <span class="sg-zoom" role="group" aria-label="Zoom">
+        <button class="icon-btn" id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out" disabled>−</button>
+        <span class="sg-zoom-label" id="zoom-label">100%</span>
+        <button class="icon-btn" id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in" disabled>+</button>
+        <button class="btn sg-small" id="zoom-fit" type="button" title="Fit the page width" disabled>Fit</button>
+      </span>
+      <button class="btn" id="undo" type="button" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
+      <button class="btn-primary" id="save" type="button" title="Save a signed copy (Ctrl+S)" disabled>Save signed PDF</button>
+    </header>
+    <p class="sg-hint" id="hint" role="status" hidden></p>
+    <div class="sg-work">
+      <main class="sg-pages" id="pages">
+        <button class="sg-empty" id="empty" type="button">
+          <span class="sg-empty-title">Drop a PDF here</span>
+          <span class="hint">or click to choose one</span>
+        </button>
+      </main>
+      <aside class="sg-side" aria-label="Saved items">
+        <div class="sg-side-head">
+          <h2>Saved</h2>
+          <p class="hint">Click one, then click the page</p>
+        </div>
+        <div class="sg-items" id="items"></div>
+        <div class="sg-add">
+          <span class="hint">Add</span>
+          <button class="btn sg-small" id="add-signature" type="button">Signature</button>
+          <button class="btn sg-small" id="add-picture" type="button" title="A chop, stamp or signature picture">Chop / picture</button>
+          <button class="btn sg-small" id="add-text" type="button" title="Bank details, name, address…">Text</button>
+        </div>
+      </aside>
+    </div>
+    <div class="sg-done" id="done" hidden>
+      <div class="sg-done-drag" id="done-drag" title="Drag into any app to share">
+        <strong>Saved</strong><span id="done-name"></span>
+      </div>
+      <button class="btn sg-small" id="done-copy" type="button">Copy</button>
+      <button class="btn sg-small" id="done-show" type="button">Show</button>
+    </div>
+    <p class="sg-error" id="error" role="alert" hidden></p>
+    <footer class="footer sg-footer">
+      <span>Saved next to the original as “name (signed).pdf”; the original is not changed</span>
+      <span id="keys"></span>
+    </footer>
+    <script type="module" src="/src/sign/main.ts"></script>
+  </body>
+</html>

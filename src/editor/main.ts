@@ -1,7 +1,8 @@
 // Screenshot editor window (editor.html?id=<capture id>), opened by src-tauri/src/screenshot.rs.
 // The edits are a list of operations drawn over the original image, so undo is "move the last
 // one to the redo list" and redo moves it back. Deleting a marker or stroke is an operation too,
-// so it can be undone; the remaining markers renumber.
+// so it can be undone; the remaining markers renumber. Arrows and circles (shapes.ts) are drawn
+// by dragging and are selected and deleted like pen strokes.
 import { invoke } from "@tauri-apps/api/core";
 import { pngUrl } from "../png-url";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -15,14 +16,17 @@ import "./editor.css";
 import { setupTranslatePanel } from "./translate-panel";
 import { setupCopyText } from "./copy-text-button";
 import { penCursor } from "./copy-text";
+import { arrowParts, circleEnd, distanceToSegment, ellipse, onShape, shapeTop, type ShapeKind } from "./shapes";
 
-type Tool = "number" | "pen" | "crop";
+type Tool = "number" | "pen" | "arrow" | "circle" | "crop";
 type Rect = { x: number; y: number; w: number; h: number };
 type Pen = { kind: "pen"; id: number; color: string; points: [number, number][] };
+type Shape = { kind: "shape"; id: number; shape: ShapeKind; color: string; x1: number; y1: number; x2: number; y2: number };
 type Op =
   | { kind: "marker"; id: number; x: number; y: number; color: string }
   | { kind: "move"; id: number; x: number; y: number }
   | Pen
+  | Shape
   | { kind: "delete"; id: number }
   | ({ kind: "crop" } & Rect);
 type Marker = { id: number; n: number; x: number; y: number; color: string };
@@ -61,18 +65,20 @@ let nextId = 1;
 const unit = Math.max(1, window.devicePixelRatio || 1);
 const markerRadius = 12 * unit;
 const penWidth = 3 * unit;
+const arrowWidth = 4 * unit;
 
 const mod = isMac ? "⌘" : "Ctrl+";
 document.getElementById("keys")!.textContent =
-  `N number · P pen · C crop · T copy text · click a mark, then Delete · ${mod}Z undo · ${isMac ? "⌘⇧Z" : "Ctrl+Shift+Z"} redo · Esc close (edits are copied)`;
+  `N number · P pen · A arrow · O circle (Shift: round) · C crop · T copy text · click a mark, then Delete · ${mod}Z undo · ${isMac ? "⌘⇧Z" : "Ctrl+Shift+Z"} redo · Esc close (edits are copied)`;
 undoBtn.title = `Undo (${mod}Z)`;
 redoBtn.title = `Redo (${isMac ? "⌘⇧Z" : "Ctrl+Shift+Z"})`;
 
 // ---------- state from the operation list ----------
 
-function replay(): { markers: Marker[]; pens: Pen[]; crop: Rect } {
+function replay(): { markers: Marker[]; pens: Pen[]; shapes: Shape[]; crop: Rect } {
   const markers = new Map<number, Marker>();
   const pens = new Map<number, Pen>();
+  const shapes = new Map<number, Shape>();
   let crop: Rect = { x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight };
   for (const op of ops) {
     if (op.kind === "marker") markers.set(op.id, { id: op.id, n: 0, x: op.x, y: op.y, color: op.color });
@@ -80,15 +86,17 @@ function replay(): { markers: Marker[]; pens: Pen[]; crop: Rect } {
       const m = markers.get(op.id);
       if (m) Object.assign(m, { x: op.x, y: op.y });
     } else if (op.kind === "pen") pens.set(op.id, op);
+    else if (op.kind === "shape") shapes.set(op.id, op);
     else if (op.kind === "delete") {
       markers.delete(op.id);
       pens.delete(op.id);
+      shapes.delete(op.id);
     } else crop = { x: op.x, y: op.y, w: op.w, h: op.h };
   }
   // Numbers follow the order the markers were placed, so deleting one renumbers the rest.
   const list = [...markers.values()];
   list.forEach((m, i) => (m.n = i + 1));
-  return { markers: list, pens: [...pens.values()], crop };
+  return { markers: list, pens: [...pens.values()], shapes: [...shapes.values()], crop };
 }
 
 /** Adds an operation; a new edit clears the redo list. */
@@ -112,9 +120,40 @@ function drawPen(pen: Pen): void {
   ctx.stroke();
 }
 
+/** An arrow (shaft and filled head) or a circle, in `width` with the shape's colour or `stroke`. */
+function drawShape(s: Shape, width: number, stroke = s.color): void {
+  ctx.lineWidth = width;
+  ctx.strokeStyle = stroke;
+  ctx.beginPath();
+  if (s.shape === "circle") {
+    const { cx, cy, rx, ry } = ellipse(s);
+    ctx.ellipse(cx, cy, Math.max(rx, 0.5), Math.max(ry, 0.5), 0, 0, Math.PI * 2);
+    ctx.stroke();
+    return;
+  }
+  const { shaftEnd, head } = arrowParts(s, arrowWidth);
+  ctx.moveTo(s.x1, s.y1);
+  ctx.lineTo(shaftEnd[0], shaftEnd[1]);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(head[0][0], head[0][1]);
+  ctx.lineTo(head[1][0], head[1][1]);
+  ctx.lineTo(head[2][0], head[2][1]);
+  ctx.closePath();
+  ctx.fillStyle = stroke;
+  ctx.fill();
+  // A halo is drawn wider than the line: grow the head with it.
+  if (width > arrowWidth) ctx.stroke();
+}
+
 function render(withUi = true): void {
-  const { markers, pens, crop } = replay();
-  if (picked !== null && !markers.some((m) => m.id === picked) && !pens.some((p) => p.id === picked)) {
+  const { markers, pens, shapes, crop } = replay();
+  if (
+    picked !== null &&
+    !markers.some((m) => m.id === picked) &&
+    !pens.some((p) => p.id === picked) &&
+    !shapes.some((s) => s.id === picked)
+  ) {
     picked = null;
   }
   if (canvas.width !== crop.w || canvas.height !== crop.h) {
@@ -138,6 +177,12 @@ function render(withUi = true): void {
     ctx.lineWidth = penWidth;
     ctx.strokeStyle = pen.color;
     drawPen(pen);
+  }
+  for (const s of shapes) {
+    const width = s.shape === "arrow" ? arrowWidth : penWidth;
+    // Selected shape: the same light indigo halo as a stroke.
+    if (withUi && s.id === picked) drawShape(s, width + 8 * unit, "rgba(47, 76, 200, 0.35)");
+    drawShape(s, width);
   }
 
   ctx.textAlign = "center";
@@ -164,7 +209,7 @@ function render(withUi = true): void {
   }
 
   if (withUi && selection) drawCropSelection(normalize(selection), crop);
-  if (withUi) placePickTag(markers, pens, crop);
+  if (withUi) placePickTag(markers, pens, shapes, crop);
   undoBtn.disabled = ops.length === 0 && !selection;
   redoBtn.disabled = redoOps.length === 0;
   applyCropBtn.hidden = !selection || tool !== "crop";
@@ -201,12 +246,17 @@ function handlePoints(s: Rect): [number, number][] {
   ];
 }
 
-/** Puts "Delete to remove" just above the selected marker or stroke. */
-function placePickTag(markers: Marker[], pens: Pen[], crop: Rect): void {
+/** Puts "Delete to remove" just above the selected marker, stroke or shape. */
+function placePickTag(markers: Marker[], pens: Pen[], shapes: Shape[], crop: Rect): void {
   let at: [number, number] | null = null;
   const m = markers.find((m) => m.id === picked);
   const p = pens.find((p) => p.id === picked);
+  const s = shapes.find((s) => s.id === picked);
   if (m) at = [m.x, m.y - markerRadius - 6 * unit];
+  else if (s) {
+    const [x, y] = shapeTop(s);
+    at = [x, y - 6 * unit];
+  }
   else if (p) {
     const xs = p.points.map((q) => q[0]);
     const ys = p.points.map((q) => q[1]);
@@ -287,14 +337,6 @@ function markerAt(x: number, y: number): Marker | undefined {
   return replay().markers.reverse().find((m) => Math.hypot(m.x - x, m.y - y) <= markerRadius + 2 * unit);
 }
 
-function distanceToSegment(px: number, py: number, a: [number, number], b: [number, number]): number {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const len = dx * dx + dy * dy;
-  const t = len ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / len)) : 0;
-  return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
-}
-
 function penAt(x: number, y: number): Pen | undefined {
   const reach = penWidth / 2 + 5 * cssToImage();
   return replay()
@@ -304,6 +346,19 @@ function penAt(x: number, y: number): Pen | undefined {
         ? Math.hypot(pen.points[0][0] - x, pen.points[0][1] - y) <= reach
         : pen.points.some((p, i) => i > 0 && distanceToSegment(x, y, pen.points[i - 1], p) <= reach),
     );
+}
+
+function shapeAt(x: number, y: number): Shape | undefined {
+  const { shapes } = replay();
+  return shapes.reverse().find((s) => {
+    const width = s.shape === "arrow" ? arrowWidth : penWidth;
+    return onShape(s.shape, s, x, y, width / 2 + 5 * cssToImage());
+  });
+}
+
+/** The topmost pen stroke or shape under the pointer (shapes are drawn over strokes). */
+function lineAt(x: number, y: number): number | null {
+  return shapeAt(x, y)?.id ?? penAt(x, y)?.id ?? null;
 }
 
 /** Which crop handle (or the inside) is under the pointer. */
@@ -357,9 +412,9 @@ function setColor(next: string): void {
   }
 }
 
-let drawing: Op | null = null; // pen stroke or marker move in progress
-let pushed = false; // a move (or a pen press on a stroke) joins the list only once the pointer moves
-let tapOnPen: number | null = null; // pen tool pressed on a stroke: a tap without moving selects it
+let drawing: Op | null = null; // pen stroke, shape or marker move in progress
+let pushed = false; // a move, a shape (or a pen press on a stroke) joins the list only once the pointer moves
+let tapOnPen: number | null = null; // pen, arrow or circle pressed on a stroke or shape: a tap without moving selects it
 let cropDrag: { mode: CropMode; from: [number, number]; orig: Rect } | null = null;
 
 canvas.addEventListener("pointerdown", (e) => {
@@ -385,22 +440,30 @@ canvas.addEventListener("pointerdown", (e) => {
     render();
     return;
   }
-  const pen = penAt(x, y);
+  const line = lineAt(x, y);
   if (tool === "number") {
-    if (pen) {
-      picked = pen.id;
+    if (line !== null) {
+      picked = line;
       render();
       return;
     }
     picked = null;
     push({ kind: "marker", id: nextId++, x, y, color });
     changed();
-  } else {
+  } else if (tool === "pen") {
     picked = null;
     drawing = { kind: "pen", id: nextId++, color, points: [[x, y]] };
-    tapOnPen = pen ? pen.id : null;
-    pushed = !pen; // on a stroke, wait: a tap selects it, a drag draws
+    tapOnPen = line;
+    pushed = line === null; // on a stroke or shape, wait: a tap selects it, a drag draws
     if (pushed) push(drawing);
+    render();
+  } else {
+    // Arrow or circle: joins the list once the pointer moves, so a plain click adds nothing
+    // (and on a stroke or shape it selects that).
+    picked = null;
+    drawing = { kind: "shape", id: nextId++, shape: tool, color, x1: x, y1: y, x2: x, y2: y };
+    tapOnPen = line;
+    pushed = false;
     render();
   }
 });
@@ -411,7 +474,7 @@ canvas.addEventListener("pointermove", (e) => {
     // Hover: show what a press would do.
     if (tool === "crop") canvas.style.cursor = CURSORS[cropModeAt(x, y)];
     else if (markerAt(x, y)) canvas.style.cursor = "move";
-    else if (tool === "number" && penAt(x, y)) canvas.style.cursor = "pointer";
+    else if (tool === "number" && lineAt(x, y) !== null) canvas.style.cursor = "pointer";
     else canvas.style.cursor = "";
     return;
   }
@@ -423,6 +486,15 @@ canvas.addEventListener("pointermove", (e) => {
     pushed = true;
   } else if (drawing?.kind === "pen") {
     drawing.points.push([x, y]);
+    if (!pushed) push(drawing);
+    pushed = true;
+    tapOnPen = null;
+  } else if (drawing?.kind === "shape") {
+    const from: [number, number] = [drawing.x1, drawing.y1];
+    const [x2, y2] = drawing.shape === "circle" ? circleEnd(from, [x, y], e.shiftKey) : [x, y];
+    // Start only once the drag is a few screen pixels long (a tap selects or does nothing).
+    if (!pushed && Math.hypot(x2 - from[0], y2 - from[1]) < 4 * cssToImage()) return;
+    Object.assign(drawing, { x2, y2 });
     if (!pushed) push(drawing);
     pushed = true;
     tapOnPen = null;
@@ -454,10 +526,10 @@ function moveCrop(drag: { mode: CropMode; from: [number, number]; orig: Rect }, 
 
 canvas.addEventListener("pointerup", () => {
   if (drawing) {
-    if (drawing.kind === "pen" && !pushed && tapOnPen !== null) {
-      // A tap on a stroke with the pen tool: select that stroke instead of drawing a dot.
-      picked = tapOnPen;
-      nextId--; // the dot was never added
+    if ((drawing.kind === "pen" || drawing.kind === "shape") && !pushed) {
+      // A tap on a stroke or shape with the pen, arrow or circle: select it instead of drawing.
+      if (tapOnPen !== null) picked = tapOnPen;
+      nextId--; // nothing was added
     }
     drawing = null;
     tapOnPen = null;
@@ -648,6 +720,8 @@ document.addEventListener("keydown", (e) => {
   } else if (!cmd && !e.altKey) {
     if (key === "n") setTool("number");
     else if (key === "p") setTool("pen");
+    else if (key === "a") setTool("arrow");
+    else if (key === "o") setTool("circle");
     else if (key === "c") setTool("crop");
     else if (key === "t") copyText();
   }

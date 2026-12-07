@@ -8,6 +8,7 @@ mod ocr;
 mod screenshot;
 mod settings;
 mod shortcuts;
+mod sign;
 mod translate;
 mod translator;
 mod voice;
@@ -203,6 +204,7 @@ pub fn run() {
     let ai_commands = ai::commands();
     let translator_commands = translator::commands();
     let compress_commands = compress::commands();
+    let sign_commands = sign::commands();
     let voice_commands = voice::commands();
     let app_commands = applog::commands();
     let shell_commands = shell_handlers();
@@ -261,6 +263,8 @@ pub fn run() {
                 translate_commands(invoke)
             } else if command.starts_with("compress_") {
                 compress_commands(invoke)
+            } else if command.starts_with("sign_") {
+                sign_commands(invoke)
             } else if command.starts_with("translator_") {
                 translator_commands(invoke)
             } else if command.starts_with("voice_") {

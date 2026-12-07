@@ -86,7 +86,7 @@ pinBtn.addEventListener("click", () => setPinned(pinBtn.getAttribute("aria-press
 // Open, capture and Translate window are changeable (src/shortcuts/settings.ts, above this list).
 const shortcuts: [string, string][] = [
   ["Clipboard, Screenshot, Notes", `${mod}1, ${mod}2, ${mod}3`],
-  ["Editor: number, pen, crop, undo", `N, P, C, ${mod}Z`],
+  ["Editor: number, pen, arrow, circle, crop, undo", `N, P, A, O, C, ${mod}Z`],
   ["Pin a clipboard item", `${mod}P`],
   ["New note", `${mod}N`],
   ["Dictate into a note (stop: Esc)", `${mod}${isMac ? "⇧" : "Shift+"}D`],
@@ -166,6 +166,8 @@ const shiftKey = isMac ? "⇧" : "Shift";
 const svg = (body: string) =>
   `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 // Icons from Feather (MIT): sidebar, crop, clipboard, globe, image, mic.
+// Edit-3 icon from Feather (MIT): a pen over a line, as the Sign PDF header button.
+const ICON_SIGN = svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>');
 const ICON_TRANSLATE = svg('<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>');
 const ICON_IMAGE = svg('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>');
 const ICON_MIC = svg('<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4M8 23h8"/>');
@@ -189,10 +191,15 @@ const welcomeItems: GuideRow[] = [
   ["Translate", "Select text, copy twice. Screenshots: Translate button", copyTwice, ICON_TRANSLATE],
   ["Translate window", "Type or paste, then copy the English", translatorKeys, ICON_TRANSLATE],
   ["Voice to text", "Click the mic in a note and speak", dictateKeys, ICON_MIC],
+  ["Sign a PDF", "Header pen button: click your signature, then the page", [], ICON_SIGN],
 ];
 // "New in HL Desk" (What's new on the Updated line): rows per version. A later release adds an
 // entry; a version without one shows the newest entry.
 const whatsNew: Record<string, GuideRow[]> = {
+  "0.1.16": [
+    ["Arrows and circles", "In the screenshot editor: A arrow, O circle", ["A", "O"], ICON_IMAGE, true],
+    ["Sign a PDF", "Save your signature, chop and bank details once, click to place", [], ICON_SIGN, true],
+  ],
   "0.1.15": [
     ["Click a screenshot to copy it", "The pencil opens the editor; edits copy by themselves", captureKeys, ICON_IMAGE, true],
     ["Compress photos, videos, PDFs", "Header button: drop files, get smaller copies", [], ICON_IMAGE, true],
@@ -289,6 +296,10 @@ welcomeDone.addEventListener("click", () => {
 });
 document.getElementById("welcome-release-notes")!.addEventListener("click", () => {
   if (whatsNewVersion) openReleaseNotes(whatsNewVersion);
+});
+// Sign PDF window (src-tauri/src/sign.rs): the header button.
+document.getElementById("sign-open")!.addEventListener("click", () => {
+  invoke("sign_open").catch(() => {});
 });
 // Compress window (src-tauri/src/compress.rs): the header button.
 document.getElementById("compress-open")!.addEventListener("click", () => {

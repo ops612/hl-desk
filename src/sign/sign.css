@@ -1,0 +1,148 @@
+/* Sign PDF window (sign.html). Tokens and shared classes (.btn, .btn-primary, .icon-btn, .field,
+   .footer, .hint) come from src/styles.css. Top to bottom: tool bar, place hint, pages with the
+   Saved panel on the right, the saved-copy bar, footer. */
+body.sg-page { user-select: none; -webkit-user-select: none; }
+.sg-small { height: 26px; padding: 0 10px; font-size: 12px; border-radius: var(--radius-sm); }
+
+.sg-bar {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 8px var(--inset);
+  border-bottom: 1px solid var(--border);
+}
+.sg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.sg-name.open { color: var(--ink); font-weight: 500; }
+.sg-zoom { display: inline-flex; align-items: center; gap: 2px; }
+.sg-zoom .icon-btn { font-size: 16px; }
+.sg-zoom .icon-btn:disabled { opacity: 0.4; cursor: default; }
+.sg-zoom-label { min-width: 44px; text-align: center; color: var(--muted); font-size: 12px; }
+
+.sg-hint {
+  flex: none; margin: 0; padding: 6px var(--inset); background: var(--indigo-tint); color: var(--indigo);
+  border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 500;
+}
+
+.sg-work { flex: 1; min-height: 0; display: flex; }
+.sg-pages {
+  position: relative; flex: 1; min-width: 0; overflow: auto; background: var(--bg);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 24px; padding: 24px;
+}
+.sg-pages.over { outline: 2px dashed var(--indigo); outline-offset: -8px; }
+.sg-empty {
+  margin: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 40px 64px;
+  border: 1px dashed rgb(47 76 200 / 35%); border-radius: var(--radius); background: var(--surface);
+  color: var(--ink); font: inherit; cursor: pointer;
+}
+.sg-empty:hover { border-color: var(--indigo); background: var(--indigo-tint); }
+.sg-empty-title { font-weight: 500; }
+
+.sg-sheet-page {
+  /* margin auto: centred while it fits, scrollable from its left edge when zoomed in wider. */
+  position: relative; flex: none; margin: 0 auto; background: #fff; box-shadow: 0 1px 4px rgb(11 18 32 / 18%);
+}
+.sg-sheet-page canvas { display: block; width: 100%; height: 100%; }
+.sg-layer { position: absolute; inset: 0; }
+.sg-armed .sg-layer { cursor: copy; }
+.sg-page-no {
+  position: absolute; left: 0; bottom: -18px; color: var(--muted); font-size: 11px;
+}
+
+/* A placed item: drag to move; when selected, × removes it and the corner resizes it. */
+.sg-stamp { position: absolute; cursor: move; touch-action: none; }
+.sg-stamp img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.sg-stamp:hover { outline: 1px dashed rgb(47 76 200 / 60%); }
+.sg-stamp.on { outline: 1.5px dashed var(--indigo); }
+.sg-stamp-del, .sg-stamp-size {
+  position: absolute; display: flex; align-items: center; justify-content: center; padding: 0;
+  border: 1px solid var(--indigo); background: #fff; color: var(--indigo);
+}
+.sg-stamp-del { top: -11px; right: -11px; width: 20px; height: 20px; border-radius: 50%; font-size: 13px; line-height: 1; cursor: pointer; }
+.sg-stamp-del:hover { background: var(--indigo); color: #fff; }
+.sg-stamp-size { right: -6px; bottom: -6px; width: 11px; height: 11px; border-radius: 2px; cursor: nwse-resize; }
+
+.sg-side {
+  flex: none; width: 260px; display: flex; flex-direction: column; min-height: 0;
+  border-left: 1px solid var(--border); background: var(--surface);
+}
+.sg-side-head { padding: 10px var(--inset) 6px; }
+.sg-side-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.sg-side-head .hint { margin: 2px 0 0; }
+.sg-items { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 4px var(--inset) var(--inset); }
+.sg-item {
+  position: relative; display: flex; flex-direction: column; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface);
+}
+.sg-item:hover { border-color: var(--indigo); }
+.sg-item.armed { border-color: var(--indigo); box-shadow: 0 0 0 2px var(--indigo-tint); background: var(--indigo-tint); }
+.sg-item-main {
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 8px; border: 0;
+  background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.sg-thumb {
+  display: flex; align-items: center; justify-content: center; height: 54px; overflow: hidden;
+  border-radius: 6px; background: repeating-conic-gradient(#f3f4f6 0% 25%, #fff 0% 50%) 50% / 12px 12px;
+}
+.sg-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.sg-thumb-text {
+  align-items: flex-start; justify-content: flex-start; padding: 4px 6px; background: var(--bg);
+  font-size: 11px; line-height: 15px; white-space: pre; color: var(--ink);
+}
+.sg-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; padding-right: 22px; }
+.sg-item-del {
+  position: absolute; right: 4px; bottom: 4px; width: auto; min-width: 24px; height: 22px; padding: 0 4px;
+  font-size: 12px;
+}
+.sg-item-del.ask { background: var(--red); color: #fff; }
+.sg-item .select { margin: 0 8px 8px; }
+.sg-add {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px var(--inset);
+  border-top: 1px solid var(--border);
+}
+.sg-add .hint { width: 100%; }
+.sg-empty-items { margin: 8px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+
+.sg-done {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 8px var(--inset);
+  border-top: 1px solid var(--border);
+}
+.sg-done-drag {
+  flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; height: 32px; align-items: center; padding: 0 12px;
+  border: 1px dashed #b8c2e8; border-radius: var(--radius); background: var(--indigo-tint); color: var(--indigo); cursor: grab;
+}
+.sg-done-drag span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 12px; }
+.sg-done-drag strong { font-weight: 600; }
+.sg-error { flex: none; margin: 0; padding: 6px var(--inset); color: var(--red); font-size: 12px; border-top: 1px solid var(--border); }
+.sg-footer { justify-content: space-between; gap: 12px; white-space: nowrap; overflow: hidden; }
+
+/* Sheets: add a signature, picture or text; the unsaved-changes question. */
+.sg-sheet-back {
+  position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+  background: rgb(11 18 32 / 35%);
+}
+.sg-sheet {
+  width: min(560px, calc(100vw - 48px)); max-height: calc(100vh - 48px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: var(--radius);
+  background: var(--surface); box-shadow: 0 8px 32px rgb(11 18 32 / 25%);
+}
+.sg-sheet h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.sg-sheet p { margin: 0; }
+.sg-sheet label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.sg-sheet label.sg-check { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); }
+.sg-sheet textarea { min-height: 120px; font: inherit; }
+.sg-sheet-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.sg-sheet-buttons .grow { margin-right: auto; }
+.sg-pad {
+  display: block; width: 100%; height: 200px; border: 1px dashed var(--border); border-radius: var(--radius-sm);
+  background: #fff; cursor: crosshair; touch-action: none;
+}
+.sg-pad-row { display: flex; align-items: center; gap: 8px; }
+.sg-pad-row .hint { margin-right: auto; }
+.sg-swatch {
+  width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--surface);
+  background: var(--c); box-shadow: 0 0 0 1px var(--border); cursor: pointer;
+}
+.sg-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--indigo); }
+.sg-preview {
+  display: flex; align-items: center; justify-content: center; min-height: 160px; max-height: 260px; padding: 8px;
+  border-radius: var(--radius-sm); background: repeating-conic-gradient(#f3f4f6 0% 25%, #fff 0% 50%) 50% / 16px 16px;
+}
+.sg-preview img { max-width: 100%; max-height: 240px; object-fit: contain; }
+.sg-sheet-error { color: var(--red); font-size: 12px; }

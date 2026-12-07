@@ -35,7 +35,9 @@ canvas { display: block; box-shadow: 0 1px 4px rgb(11 18 32 / 15%); }
 .stage[data-tool="number"] canvas { cursor: copy; }
 /* Pen: a dot in the chosen colour (--pen-cursor, set in main.ts), crosshair if unset. */
 .stage[data-tool="pen"] canvas { cursor: var(--pen-cursor, crosshair); }
-.stage[data-tool="crop"] canvas { cursor: crosshair; }
+.stage[data-tool="crop"] canvas,
+.stage[data-tool="arrow"] canvas,
+.stage[data-tool="circle"] canvas { cursor: crosshair; }
 /* "Delete to remove" above the selected marker or stroke. */
 .pick-tag {
   position: absolute; transform: translate(-50%, -100%); padding: 2px 8px; border-radius: var(--radius-sm);
