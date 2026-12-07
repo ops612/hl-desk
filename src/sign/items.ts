@@ -412,7 +412,9 @@ export function mountItems(list: HTMLElement, onPick: (ready: Ready | null) => v
     }
   };
 
+  let picking = 0; // the latest click wins when a slower picture finishes after it
   const pick = async (key: string, make: () => Promise<Ready>) => {
+    const mine = ++picking;
     if (armedKey === key) {
       setArmed(null);
       onPick(null);
@@ -420,6 +422,7 @@ export function mountItems(list: HTMLElement, onPick: (ready: Ready | null) => v
     }
     try {
       const ready = await make();
+      if (mine !== picking) return;
       setArmed(key);
       onPick(ready);
     } catch (e) {

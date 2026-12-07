@@ -33,6 +33,8 @@ function pdfjsAssets(): Plugin {
 export default defineConfig({
   clearScreen: false,
   plugins: [pdfjsAssets()],
+  // The pdf.js worker (src/sign/pdf-worker.ts) is an ES module.
+  worker: { format: "es" },
   server: { port: 1420, strictPort: true },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: {

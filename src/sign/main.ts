@@ -4,6 +4,7 @@
 // (items.ts), then click a page to place it; drag it to move, the corner to resize, × or Delete
 // to remove. Save draws the items into a copy with pdf-lib (stamp.ts) and sign_save writes it
 // next to the original as "<name> (signed).pdf".
+import "./polyfill"; // first: pdf.js needs it on older WebKit (macOS 10.15, 11)
 import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/600.css";
@@ -14,13 +15,16 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist/legacy/build/pdf.mjs";
-import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+import PdfWorker from "./pdf-worker?worker";
 import "../styles.css";
 import "./sign.css";
 import { ask, mountItems, toBytes, type Ready } from "./items";
 import { EncryptedError, stampPdf, type Placement } from "./stamp";
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+// One worker for every PDF opened in this window (pdf-worker.ts loads the polyfills first).
+pdfjs.GlobalWorkerOptions.workerPort = new PdfWorker();
+/** Most pixels a page canvas gets (as the pdf.js viewer): a huge page at high zoom stays sharp enough, not blank. */
+const MAX_CANVAS_PIXELS = 16_777_216;
 
 type PageView = {
   proxy: PDFPageProxy;
@@ -134,6 +138,7 @@ async function openPdf(path: string): Promise<void> {
     try {
       doc = await task.promise;
     } catch (e) {
+      if (mine !== opening) return;
       if (String(e).includes("Password") || String(e).includes("password")) {
         showError("This PDF has a password. Open it in another app, save it without the password, then try again.");
       } else {
@@ -157,10 +162,11 @@ async function openPdf(path: string): Promise<void> {
     nameEl.textContent = `${fileName} · ${doc.numPages} ${doc.numPages === 1 ? "page" : "pages"}`;
     nameEl.classList.add("open");
     nameEl.title = path;
-    await buildPages(doc);
+    if (!(await buildPages(doc, mine))) return;
     showHint();
     updateButtons();
   } catch (e) {
+    if (mine !== opening) return; // a newer open closed this one on purpose
     log(`open ${path}: ${e}`);
     showError(`Could not open the PDF: ${e}`);
   }
@@ -179,13 +185,15 @@ const observer = new IntersectionObserver(
   { root: pagesEl, rootMargin: "800px 0px" },
 );
 
-async function buildPages(doc: PDFDocumentProxy): Promise<void> {
+/** Builds the page boxes; false when a newer open (`opening` moved on) took over meanwhile. */
+async function buildPages(doc: PDFDocumentProxy, mine: number): Promise<boolean> {
   observer.disconnect();
   for (const p of pages) p.task?.cancel();
   pages = [];
   pagesEl.replaceChildren();
   for (let i = 1; i <= doc.numPages; i++) {
     const proxy = await doc.getPage(i);
+    if (mine !== opening) return false;
     const vp = proxy.getViewport({ scale: 1 });
     const box = document.createElement("div");
     box.className = "sg-sheet-page";
@@ -203,6 +211,7 @@ async function buildPages(doc: PDFDocumentProxy): Promise<void> {
   fitZoom();
   pagesEl.scrollTop = 0;
   for (const p of pages) observer.observe(p.box);
+  return true;
 }
 
 function layout(): void {
@@ -238,7 +247,8 @@ function renderPage(p: PageView): void {
   if (p.renderedZoom === zoom) return;
   p.task?.cancel();
   const dpr = Math.max(1, window.devicePixelRatio || 1);
-  const viewport = p.proxy.getViewport({ scale: zoom * dpr });
+  const scale = Math.min(zoom * dpr, Math.sqrt(MAX_CANVAS_PIXELS / (p.w * p.h)));
+  const viewport = p.proxy.getViewport({ scale });
   const canvas = document.createElement("canvas");
   canvas.width = Math.floor(viewport.width);
   canvas.height = Math.floor(viewport.height);
@@ -267,7 +277,8 @@ function snapshot(): void {
 }
 
 function changed(): void {
-  dirty = true;
+  // Nothing placed (all removed or undone) is nothing to lose.
+  dirty = placements.length > 0;
   doneEl.hidden = true;
   drawStamps();
   updateButtons();
@@ -434,9 +445,14 @@ async function save(): Promise<void> {
   if (!pdf || !original || placements.length === 0) return;
   saveBtn.disabled = true;
   showError("");
+  // This PDF and its items as they are now: another PDF opened while stamping must not mix in.
+  const id = docId;
+  const source = original;
+  const items = placements.map((p) => ({ ...p }));
   try {
-    const bytes = await stampPdf(original, placements);
-    savedPath = await invoke<string>("sign_save", bytes, { headers: { "x-doc": String(docId) } });
+    const bytes = await stampPdf(source, items);
+    if (id !== docId) return;
+    savedPath = await invoke<string>("sign_save", bytes, { headers: { "x-doc": String(id) } });
     dirty = false;
     doneName.textContent = savedPath.split(/[\\/]/).pop() ?? savedPath;
     doneEl.hidden = false;

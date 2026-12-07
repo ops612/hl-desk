@@ -15,13 +15,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{
     ipc::{InvokeBody, Request, Response},
-    AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Window,
 };
 
 use crate::{applog, db};
 
 const LABEL: &str = "sign";
 const KINDS: &[&str] = &["signature", "picture", "text"];
+/// Files the window may open: PDFs, and pictures for a chop or signature (lower case).
+const FILE_TYPES: &[&str] = &["pdf", "png", "jpg", "jpeg", "webp", "bmp", "gif"];
 /// Largest picture kept for an item (a data URL), so the list stays quick to load.
 const IMAGE_MAX: usize = 8 * 1024 * 1024;
 const LABEL_MAX: usize = 60;
@@ -110,7 +112,8 @@ struct Item {
 }
 
 #[tauri::command]
-fn sign_items(app: AppHandle) -> Res<Vec<Item>> {
+fn sign_items(window: Window, app: AppHandle) -> Res<Vec<Item>> {
+    only_sign_window(&window)?;
     let c = conn(&app)?;
     let mut stmt = c
         .prepare("SELECT id, kind, label, text, image, created_at FROM items ORDER BY created_at, id")
@@ -131,7 +134,15 @@ fn sign_items(app: AppHandle) -> Res<Vec<Item>> {
 }
 
 #[tauri::command]
-fn sign_item_add(app: AppHandle, kind: String, label: String, text: String, image: String) -> Res<Item> {
+fn sign_item_add(
+    window: Window,
+    app: AppHandle,
+    kind: String,
+    label: String,
+    text: String,
+    image: String,
+) -> Res<Item> {
+    only_sign_window(&window)?;
     check_item(&kind, &text, &image)?;
     let label = clip(label.trim(), LABEL_MAX);
     let text = if kind == "text" { clip(&text, TEXT_MAX) } else { String::new() };
@@ -149,23 +160,43 @@ fn sign_item_add(app: AppHandle, kind: String, label: String, text: String, imag
 }
 
 #[tauri::command]
-fn sign_item_delete(app: AppHandle, id: i64) -> Res<()> {
+fn sign_item_delete(window: Window, app: AppHandle, id: i64) -> Res<()> {
+    only_sign_window(&window)?;
     conn(&app)?.execute("DELETE FROM items WHERE id = ?1", [id]).map_err(err)?;
     applog::info(&format!("sign: item {id} deleted"));
     Ok(())
 }
 
-/// Remembers a file chosen or dropped in the window (a PDF, or a picture for a chop) and
-/// returns its id for sign_read and sign_save.
-#[tauri::command]
-fn sign_load(path: String) -> Res<usize> {
+/// Only the Sign PDF window reads files or saved items (bank details) through these commands:
+/// app commands are open to every window, so the label is checked here.
+fn only_sign_window(window: &Window) -> Res<()> {
+    if window.label() == LABEL {
+        Ok(())
+    } else {
+        Err("not allowed from this window".into())
+    }
+}
+
+/// Remembers a PDF or picture file (`FILE_TYPES`) and returns its id for sign_read and sign_save.
+fn load(path: &str) -> Res<usize> {
     let path = PathBuf::from(path);
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !FILE_TYPES.contains(&ext.as_str()) {
+        return Err("Only PDFs and pictures can be opened here.".into());
+    }
     if !path.is_file() {
         return Err("The file was not found.".into());
     }
     let mut opened = OPENED.lock().map_err(err)?;
     opened.push(Opened { path, output: None });
     Ok(opened.len() - 1)
+}
+
+/// A file chosen or dropped in the window (a PDF, or a picture for a chop).
+#[tauri::command]
+fn sign_load(window: Window, path: String) -> Res<usize> {
+    only_sign_window(&window)?;
+    load(&path)
 }
 
 fn opened_path(id: usize) -> Res<PathBuf> {
@@ -175,7 +206,8 @@ fn opened_path(id: usize) -> Res<PathBuf> {
 
 /// The bytes of an opened file.
 #[tauri::command]
-async fn sign_read(id: usize) -> Res<Response> {
+async fn sign_read(window: Window, id: usize) -> Res<Response> {
+    only_sign_window(&window)?;
     let path = opened_path(id)?;
     let bytes = std::fs::read(&path).map_err(err)?;
     Ok(Response::new(bytes))
@@ -184,7 +216,8 @@ async fn sign_read(id: usize) -> Res<Response> {
 /// Saves the signed PDF (raw request body) next to the opened file; header x-doc is its id.
 /// Returns the path of the signed copy.
 #[tauri::command]
-fn sign_save(request: Request<'_>) -> Res<String> {
+fn sign_save(window: Window, request: Request<'_>) -> Res<String> {
+    only_sign_window(&window)?;
     let id: usize = request
         .headers()
         .get("x-doc")
@@ -289,8 +322,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("form.pdf");
         std::fs::write(&input, b"%PDF-1.4 original").unwrap();
-        assert!(sign_load(dir.join("missing.pdf").to_string_lossy().to_string()).is_err());
-        let id = sign_load(input.to_string_lossy().to_string()).unwrap();
+        assert!(load(&dir.join("missing.pdf").to_string_lossy()).is_err());
+        let secret = dir.join("id_rsa");
+        std::fs::write(&secret, b"key").unwrap();
+        assert!(load(&secret.to_string_lossy()).is_err(), "only PDFs and pictures");
+        let id = load(&input.to_string_lossy()).unwrap();
         assert_eq!(opened_path(id).unwrap(), input);
         // The save path is what sign_save picks: a new name first, then the same one again.
         let first = signed_path(&input, |p| p.exists());
