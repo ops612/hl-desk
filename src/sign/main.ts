@@ -49,7 +49,7 @@ const undoBtn = document.getElementById("undo") as HTMLButtonElement;
 const zoomIn = document.getElementById("zoom-in") as HTMLButtonElement;
 const zoomOut = document.getElementById("zoom-out") as HTMLButtonElement;
 const zoomFit = document.getElementById("zoom-fit") as HTMLButtonElement;
-const zoomLabel = document.getElementById("zoom-label")!;
+const zoomLabel = document.getElementById("zoom-label") as HTMLInputElement;
 const doneEl = document.getElementById("done")!;
 const doneName = document.getElementById("done-name")!;
 const errorEl = document.getElementById("error")!;
@@ -100,8 +100,8 @@ function disarm(): void {
 function updateButtons(): void {
   saveBtn.disabled = !pdf || placements.length === 0;
   undoBtn.disabled = history.length === 0;
-  for (const b of [zoomIn, zoomOut, zoomFit]) b.disabled = !pdf;
-  zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+  for (const b of [zoomIn, zoomOut, zoomFit, zoomLabel]) b.disabled = !pdf;
+  if (document.activeElement !== zoomLabel) zoomLabel.value = `${Math.round(zoom * 100)}%`;
 }
 
 // ---------- opening ----------
@@ -511,6 +511,22 @@ undoBtn.addEventListener("click", undo);
 zoomIn.addEventListener("click", () => setZoom(zoom * 1.2));
 zoomOut.addEventListener("click", () => setZoom(zoom / 1.2));
 zoomFit.addEventListener("click", fitZoom);
+// The zoom box: type a percent (25 to 400), then Enter or click away; Esc puts it back.
+zoomLabel.addEventListener("focus", () => zoomLabel.select());
+zoomLabel.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") zoomLabel.blur();
+  else if (e.key === "Escape") {
+    e.stopPropagation();
+    zoomLabel.value = "";
+    zoomLabel.blur();
+  }
+});
+zoomLabel.addEventListener("blur", () => {
+  const typed = Number.parseFloat(zoomLabel.value);
+  zoomLabel.value = "";
+  if (Number.isFinite(typed) && typed > 0) setZoom(typed / 100);
+  updateButtons();
+});
 
 document.addEventListener("keydown", (e) => {
   const cmd = isMac ? e.metaKey : e.ctrlKey;

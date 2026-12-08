@@ -11,9 +11,9 @@
       <span class="sg-name" id="name">No PDF open</span>
       <span class="sg-zoom" role="group" aria-label="Zoom">
         <button class="icon-btn" id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out" disabled>−</button>
-        <span class="sg-zoom-label" id="zoom-label">100%</span>
+        <input class="sg-zoom-label" id="zoom-label" value="100%" inputmode="numeric" maxlength="4" aria-label="Zoom (type a percent, then Enter)" title="Type a zoom, for example 150, then Enter" disabled />
         <button class="icon-btn" id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in" disabled>+</button>
-        <button class="btn sg-small" id="zoom-fit" type="button" title="Fit the page width" disabled>Fit</button>
+        <button class="btn" id="zoom-fit" type="button" title="Fit the page width" disabled>Fit</button>
       </span>
       <button class="btn" id="undo" type="button" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
       <button class="btn-primary" id="save" type="button" title="Save a signed copy (Ctrl+S)" disabled>Save signed PDF</button>
@@ -42,7 +42,7 @@
     </div>
     <div class="sg-done" id="done" hidden>
       <div class="sg-done-drag" id="done-drag" title="Drag into any app to share">
-        <strong>Saved</strong><span id="done-name"></span>
+        <strong>Saved</strong><span id="done-name"></span><span class="sg-done-how">drag into WhatsApp, Mail or any app</span>
       </div>
       <button class="btn sg-small" id="done-copy" type="button">Copy</button>
       <button class="btn sg-small" id="done-show" type="button">Show</button>

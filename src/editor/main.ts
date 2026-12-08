@@ -69,7 +69,7 @@ const arrowWidth = 4 * unit;
 
 const mod = isMac ? "⌘" : "Ctrl+";
 document.getElementById("keys")!.textContent =
-  `N number · P pen · A arrow · O circle (Shift: round) · C crop · T copy text · click a mark, then Delete · ${mod}Z undo · ${isMac ? "⌘⇧Z" : "Ctrl+Shift+Z"} redo · Esc close (edits are copied)`;
+  `N P A O C pick a tool · T copy text · click a mark, then Delete · ${mod}Z undo · Esc close (edits are copied)`;
 undoBtn.title = `Undo (${mod}Z)`;
 redoBtn.title = `Redo (${isMac ? "⌘⇧Z" : "Ctrl+Shift+Z"})`;
 

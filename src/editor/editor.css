@@ -3,12 +3,12 @@ body { user-select: none; -webkit-user-select: none; }
 button { cursor: pointer; }
 
 .bar {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 8px 12px; border-bottom: 1px solid var(--border);
 }
 .group { display: flex; gap: 4px; }
 .tool, .plain {
-  padding: 5px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  padding: 5px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
 }
 .tool:hover, .plain:hover { background: var(--bg); }
 .tool[aria-pressed="true"] { background: var(--indigo-tint); border-color: var(--indigo); color: var(--indigo); font-weight: 500; }
@@ -70,6 +70,7 @@ canvas { display: block; box-shadow: 0 1px 4px rgb(11 18 32 / 15%); }
   padding: 5px 12px; border-top: 1px solid var(--border); background: var(--bg);
   color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden;
 }
+.foot #keys { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Translate button and panel (src/editor/translate-panel.ts; shared .tr-* classes from
    src/translate/translate.css). The button is a .tool, selected while the panel is open. */
