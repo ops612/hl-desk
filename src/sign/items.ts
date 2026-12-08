@@ -406,9 +406,14 @@ function textSheet(done: () => void): void {
 
 /**
  * Fills the Saved panel and wires the Add buttons. `onPick` gets an item ready to place (or
- * null when the same item is clicked again). Returns `setArmed` to mark the ready item.
+ * null when the same item is clicked again); `onDrop` gets the window point where an item dragged
+ * out of the panel was let go, once it is ready. Returns `setArmed` to mark the ready item.
  */
-export function mountItems(list: HTMLElement, onPick: (ready: Ready | null) => void): { setArmed: (key: string | null) => void } {
+export function mountItems(
+  list: HTMLElement,
+  onPick: (ready: Ready | null) => void,
+  onDrop: (x: number, y: number) => void,
+): { setArmed: (key: string | null) => void } {
   let armedKey: string | null = null;
   const setArmed = (key: string | null) => {
     armedKey = key;
@@ -420,35 +425,89 @@ export function mountItems(list: HTMLElement, onPick: (ready: Ready | null) => v
   };
 
   let picking = 0; // the latest click wins when a slower picture finishes after it
-  const pick = async (key: string, make: () => Promise<Ready>) => {
+  /** Readies the item (a second click on the ready one puts it away); true once it is ready. */
+  const pick = async (key: string, make: () => Promise<Ready>, toggle = true): Promise<boolean> => {
     const mine = ++picking;
     if (armedKey === key) {
+      if (!toggle) return true;
       setArmed(null);
       onPick(null);
-      return;
+      return false;
     }
     try {
       const ready = await make();
-      if (mine !== picking) return;
+      if (mine !== picking) return false;
       setArmed(key);
       onPick(ready);
+      return true;
     } catch (e) {
       log(`pick ${key}: ${e}`);
+      return false;
     }
   };
 
-  const card = (key: string, label: string, thumb: HTMLElement, make: () => Promise<Ready>): HTMLElement => {
+  /** Dragging a card out of the panel: a label follows the pointer; letting go places the item there. */
+  const dragOut = (main: HTMLButtonElement, key: string, label: string, make: () => Promise<Ready>): (() => boolean) => {
+    let dragged = false;
+    main.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      dragged = false; // a drag whose click never came does not swallow this one
+      const sx = e.clientX;
+      const sy = e.clientY;
+      let ghost: HTMLElement | null = null;
+      let ready: Promise<boolean> = Promise.resolve(false);
+      main.setPointerCapture(e.pointerId);
+      const move = (ev: PointerEvent) => {
+        if (!ghost) {
+          if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+          ghost = document.createElement("div");
+          ghost.className = "sg-ghost";
+          ghost.textContent = label;
+          document.body.append(ghost);
+          document.body.classList.add("sg-dragging");
+          dragged = true;
+          ready = pick(key, make, false);
+        }
+        ghost.style.left = `${ev.clientX}px`;
+        ghost.style.top = `${ev.clientY}px`;
+      };
+      const end = async (ev: PointerEvent) => {
+        main.removeEventListener("pointermove", move);
+        main.removeEventListener("pointerup", end);
+        main.removeEventListener("pointercancel", end);
+        if (!ghost) return;
+        ghost.remove();
+        document.body.classList.remove("sg-dragging");
+        if (ev.type === "pointerup" && (await ready)) onDrop(ev.clientX, ev.clientY);
+      };
+      main.addEventListener("pointermove", move);
+      main.addEventListener("pointerup", end);
+      main.addEventListener("pointercancel", end);
+    });
+    // The click that follows a drag is not a click.
+    return () => {
+      const was = dragged;
+      dragged = false;
+      return was;
+    };
+  };
+
+  const card = (key: string, label: string, thumb: HTMLElement | null, make: () => Promise<Ready>): HTMLElement => {
     const el = document.createElement("div");
     el.className = "sg-item";
     el.dataset.key = key;
     const main = button("sg-item-main", "");
-    main.title = `Click, then click the page to place ${label}`;
+    main.title = `Click or drag onto the page to place ${label}`;
     main.setAttribute("aria-pressed", "false");
     const name = document.createElement("span");
     name.className = "sg-item-label";
     name.textContent = label;
-    main.append(thumb, name);
-    main.addEventListener("click", () => void pick(key, make));
+    if (thumb) main.append(thumb);
+    main.append(name);
+    const wasDrag = dragOut(main, key, label, make);
+    main.addEventListener("click", () => {
+      if (!wasDrag()) void pick(key, make);
+    });
     el.append(main);
     return el;
   };
@@ -456,13 +515,12 @@ export function mountItems(list: HTMLElement, onPick: (ready: Ready | null) => v
   const dateCard = (): HTMLElement => {
     const saved = localStorage.getItem(DATE_KEY) as DateFormat | null;
     let format: DateFormat = saved && DATE_FORMATS.includes(saved) ? saved : DATE_FORMATS[0];
-    const thumb = document.createElement("span");
-    thumb.className = "sg-thumb sg-thumb-text";
     const make = async (): Promise<Ready> => {
       const pic = await textPicture(formatDate(new Date(), format));
       return { label: "Today's date", ...pic };
     };
-    const el = card("date", "Today's date", thumb, make);
+    // No preview: the format list already shows the date as it will be placed.
+    const el = card("date", "Today's date", null, make);
     const select = document.createElement("select");
     select.className = "select";
     select.setAttribute("aria-label", "Date format");
@@ -473,12 +531,9 @@ export function mountItems(list: HTMLElement, onPick: (ready: Ready | null) => v
       select.append(o);
     }
     select.value = format;
-    const show = () => (thumb.textContent = formatDate(new Date(), format));
-    show();
     select.addEventListener("change", () => {
       format = select.value as DateFormat;
       localStorage.setItem(DATE_KEY, format);
-      show();
       // A new format for the date being placed: get it ready again.
       if (armedKey === "date") void make().then(onPick);
     });
@@ -498,6 +553,7 @@ export function mountItems(list: HTMLElement, onPick: (ready: Ready | null) => v
       const img = document.createElement("img");
       img.src = item.image;
       img.alt = "";
+      img.draggable = false; // the card itself drags (onto the page), not the picture
       thumb.append(img);
       make = async () => {
         const loaded = await loadImage(item.image);

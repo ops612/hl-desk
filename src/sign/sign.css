@@ -10,9 +10,9 @@ body.sg-page { user-select: none; -webkit-user-select: none; }
 }
 .sg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .sg-name.open { color: var(--ink); font-weight: 500; }
-.sg-zoom { display: inline-flex; align-items: center; gap: 2px; }
-.sg-zoom .icon-btn { height: 30px; font-size: 16px; }
-.sg-zoom .icon-btn:disabled { opacity: 0.4; cursor: default; }
+.sg-zoom, .sg-history { display: inline-flex; align-items: center; gap: 2px; }
+.sg-zoom .icon-btn, .sg-history .icon-btn { height: 30px; font-size: 16px; }
+.sg-zoom .icon-btn:disabled, .sg-history .icon-btn:disabled { opacity: 0.4; cursor: default; }
 .sg-zoom-label {
   width: 52px; height: 30px; padding: 0 4px; border: 1px solid transparent; border-radius: var(--radius-sm);
   background: none; color: var(--muted); font: inherit; font-size: 12px; text-align: center; outline: none;
@@ -51,18 +51,31 @@ body.sg-page { user-select: none; -webkit-user-select: none; }
   position: absolute; left: 0; bottom: -18px; color: var(--muted); font-size: 11px;
 }
 
-/* A placed item: drag to move; when selected, × removes it and the corner resizes it. */
-.sg-stamp { position: absolute; cursor: move; touch-action: none; }
+/* A placed item: drag to move; when selected, × removes it, the corner resizes it and the handle
+   above turns it (the item turns about its centre, handles included). */
+.sg-stamp { position: absolute; cursor: move; touch-action: none; transform-origin: 50% 50%; }
 .sg-stamp img { display: block; width: 100%; height: 100%; pointer-events: none; }
 .sg-stamp:hover { outline: 1px dashed rgb(47 76 200 / 60%); }
 .sg-stamp.on { outline: 1.5px dashed var(--indigo); }
-.sg-stamp-del, .sg-stamp-size {
+.sg-stamp-del, .sg-stamp-size, .sg-stamp-rot {
   position: absolute; display: flex; align-items: center; justify-content: center; padding: 0;
   border: 1px solid var(--indigo); background: #fff; color: var(--indigo);
 }
 .sg-stamp-del { top: -11px; right: -11px; width: 20px; height: 20px; border-radius: 50%; font-size: 13px; line-height: 1; cursor: pointer; }
 .sg-stamp-del:hover { background: var(--indigo); color: #fff; }
 .sg-stamp-size { right: -6px; bottom: -6px; width: 11px; height: 11px; border-radius: 2px; cursor: nwse-resize; }
+.sg-stamp-rot { top: -36px; left: 50%; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; cursor: grab; }
+.sg-stamp-rot:hover { background: var(--indigo); color: #fff; }
+.sg-stamp-rot::after { content: ""; position: absolute; top: 100%; left: 50%; height: 13px; border-left: 1px solid var(--indigo); }
+body.sg-turning, body.sg-turning * { cursor: grabbing !important; }
+
+/* Dragging a saved item onto a page. */
+.sg-ghost {
+  position: fixed; z-index: 20; pointer-events: none; transform: translate(-50%, -50%); padding: 5px 10px;
+  border: 1.5px dashed var(--indigo); border-radius: var(--radius-sm); background: var(--indigo-tint);
+  color: var(--indigo); font-size: 12px; font-weight: 500; white-space: nowrap;
+}
+body.sg-dragging, body.sg-dragging * { cursor: grabbing !important; }
 
 .sg-side {
   flex: none; width: 260px; display: flex; flex-direction: column; min-height: 0;
@@ -80,7 +93,7 @@ body.sg-page { user-select: none; -webkit-user-select: none; }
 .sg-item.armed { border-color: var(--indigo); box-shadow: 0 0 0 2px var(--indigo-tint); background: var(--indigo-tint); }
 .sg-item-main {
   display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 8px; border: 0;
-  background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+  background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; touch-action: none; -webkit-user-drag: none;
 }
 .sg-thumb {
   display: flex; align-items: center; justify-content: center; height: 54px; overflow: hidden;
@@ -88,7 +101,7 @@ body.sg-page { user-select: none; -webkit-user-select: none; }
 }
 .sg-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .sg-thumb-text {
-  align-items: flex-start; justify-content: flex-start; padding: 4px 6px; background: var(--bg);
+  align-items: flex-start; justify-content: flex-start; height: auto; max-height: 54px; padding: 0; background: none;
   font-size: 11px; line-height: 15px; white-space: pre; color: var(--ink);
 }
 .sg-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; padding-right: 22px; }
@@ -99,10 +112,12 @@ body.sg-page { user-select: none; -webkit-user-select: none; }
 .sg-item-del.ask { background: var(--red); color: #fff; }
 .sg-item .select { margin: 0 8px 8px; }
 .sg-add {
-  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px var(--inset);
+  flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px var(--inset);
   border-top: 1px solid var(--border);
 }
-.sg-add .hint { width: 100%; }
+.sg-add-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.sg-add-btn { flex-direction: column; gap: 3px; height: auto; padding: 7px 4px; font-size: 12px; border-radius: var(--radius-sm); }
+.sg-add-btn svg { width: 17px; height: 17px; color: var(--indigo); }
 .sg-empty-items { margin: 8px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 
 .sg-done {

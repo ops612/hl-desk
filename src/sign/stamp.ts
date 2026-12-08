@@ -19,6 +19,8 @@ export type Placement = {
   fy: number;
   fw: number;
   fh: number;
+  /** Turn clockwise as shown, in degrees, about the box's centre (0 or missing: upright). */
+  angle?: number;
   /** The picture drawn there (PNG data URL): a signature, a chop, or text and dates drawn as a picture. */
   png: string;
 };
@@ -53,21 +55,26 @@ export function toPdfPoint(box: PageBox, u: number, v: number): [number, number]
 }
 
 /**
- * What pdf-lib's drawImage needs so the picture looks upright on the shown page: the PDF point of
- * the picture's own bottom-left corner, its size in points, and the turn (anticlockwise) that
- * undoes the page's rotation.
+ * What pdf-lib's drawImage needs so the picture looks as shown on the page: the PDF point of the
+ * picture's own bottom-left corner, its size in points, and the turn (anticlockwise) that undoes
+ * the page's rotation and adds the item's own clockwise angle.
  */
 export function imageSpot(
   box: PageBox,
-  p: Pick<Placement, "fx" | "fy" | "fw" | "fh">,
+  p: Pick<Placement, "fx" | "fy" | "fw" | "fh" | "angle">,
 ): { x: number; y: number; width: number; height: number; rotate: number } {
   const shown = shownSize(box);
-  const u = p.fx * shown.width;
-  const v = p.fy * shown.height;
   const width = p.fw * shown.width;
   const height = p.fh * shown.height;
-  const [x, y] = toPdfPoint(box, u, v + height);
-  return { x, y, width, height, rotate: normalRotation(box.rotation) };
+  const angle = p.angle ?? 0;
+  const a = (angle * Math.PI) / 180;
+  // The bottom-left corner, offset (-w/2, +h/2) from the centre, turned clockwise (v points down).
+  const cu = p.fx * shown.width + width / 2;
+  const cv = p.fy * shown.height + height / 2;
+  const u = cu - (width / 2) * Math.cos(a) - (height / 2) * Math.sin(a);
+  const v = cv - (width / 2) * Math.sin(a) + (height / 2) * Math.cos(a);
+  const [x, y] = toPdfPoint(box, u, v);
+  return { x, y, width, height, rotate: normalRotation(box.rotation) - angle };
 }
 
 /** The page's crop box and rotation as pdf.js shows it. */

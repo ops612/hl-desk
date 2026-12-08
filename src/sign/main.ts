@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
 // Sign PDF window (sign.html, label "sign"), opened by src-tauri/src/sign.rs from the main
 // window's Sign PDF button. Open or drop a PDF; pdf.js shows every page. Click a saved item
-// (items.ts), then click a page to place it; drag it to move, the corner to resize, × or Delete
-// to remove. Save draws the items into a copy with pdf-lib (stamp.ts) and sign_save writes it
+// (items.ts), then click a page to place it (or drag it onto the page); drag it to move, the corner
+// to resize, the handle above to turn it (R: a quarter turn), × or Delete to remove. Save draws the items into a copy with pdf-lib (stamp.ts) and sign_save writes it
 // next to the original as "<name> (signed).pdf".
 import "./polyfill"; // first: pdf.js needs it on older WebKit (macOS 10.15, 11)
 import "@fontsource/ibm-plex-sans/400.css";
@@ -18,6 +18,7 @@ import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist/lega
 import PdfWorker from "./pdf-worker?worker";
 import "../styles.css";
 import "./sign.css";
+import { fillIcons, icon } from "../icons";
 import { ask, mountItems, toBytes, type Ready } from "./items";
 import { EncryptedError, stampPdf, type Placement } from "./stamp";
 
@@ -46,6 +47,7 @@ const nameEl = document.getElementById("name")!;
 const hintEl = document.getElementById("hint")!;
 const saveBtn = document.getElementById("save") as HTMLButtonElement;
 const undoBtn = document.getElementById("undo") as HTMLButtonElement;
+const redoBtn = document.getElementById("redo") as HTMLButtonElement;
 const zoomIn = document.getElementById("zoom-in") as HTMLButtonElement;
 const zoomOut = document.getElementById("zoom-out") as HTMLButtonElement;
 const zoomFit = document.getElementById("zoom-fit") as HTMLButtonElement;
@@ -53,9 +55,13 @@ const zoomLabel = document.getElementById("zoom-label") as HTMLInputElement;
 const doneEl = document.getElementById("done")!;
 const doneName = document.getElementById("done-name")!;
 const errorEl = document.getElementById("error")!;
-document.getElementById("keys")!.textContent = `Del removes · ${mod}Z undo · Esc cancels`;
+const redoKey = isMac ? "⇧⌘Z" : "Ctrl+Y";
+document.getElementById("keys")!.textContent = `Del removes · R rotates · ${mod}Z undo · ${redoKey} redo · Esc cancels`;
 saveBtn.title = `Save a signed copy (${mod}S)`;
 undoBtn.title = `Undo (${mod}Z)`;
+redoBtn.title = `Redo (${redoKey})`;
+document.getElementById("open")!.title = `Open a PDF (${mod}O)`;
+fillIcons();
 
 const log = (message: string) => void invoke("app_log", { level: "error", message: `sign: ${message}` }).catch(() => {});
 
@@ -65,8 +71,11 @@ let original: Uint8Array | null = null;
 let fileName = "";
 let pages: PageView[] = [];
 let zoom = 1;
+/** True while the zoom is Fit: resizing the window fits the page again. */
+let fitted = true;
 let placements: Placement[] = [];
 const history: Placement[][] = [];
+const future: Placement[][] = []; // what Undo took back, for Redo
 let selected: number | null = null;
 let armed: Ready | null = null;
 let nextId = 1;
@@ -74,10 +83,20 @@ let dirty = false;
 let savedPath = "";
 let opening = 0; // bumps per open, so a slow earlier open never wins
 
-const items = mountItems(document.getElementById("items")!, (ready) => {
-  armed = ready;
-  showHint();
-});
+const items = mountItems(
+  document.getElementById("items")!,
+  (ready) => {
+    armed = ready;
+    showHint();
+  },
+  // A saved item dragged out of the panel and let go over a page lands there.
+  (x, y) => {
+    const layer = document.elementFromPoint(x, y)?.closest<HTMLElement>(".sg-layer");
+    if (!layer || !armed) return;
+    const r = layer.getBoundingClientRect();
+    place(Number(layer.dataset.page), (x - r.left) / r.width, (y - r.top) / r.height);
+  },
+);
 
 function showError(text: string): void {
   errorEl.textContent = text;
@@ -100,6 +119,7 @@ function disarm(): void {
 function updateButtons(): void {
   saveBtn.disabled = !pdf || placements.length === 0;
   undoBtn.disabled = history.length === 0;
+  redoBtn.disabled = future.length === 0;
   for (const b of [zoomIn, zoomOut, zoomFit, zoomLabel]) b.disabled = !pdf;
   if (document.activeElement !== zoomLabel) zoomLabel.value = `${Math.round(zoom * 100)}%`;
 }
@@ -155,6 +175,7 @@ async function openPdf(path: string): Promise<void> {
     fileName = path.split(/[\\/]/).pop() ?? path;
     placements = [];
     history.length = 0;
+    future.length = 0;
     selected = null;
     dirty = false;
     savedPath = "";
@@ -228,7 +249,8 @@ function layout(): void {
   updateButtons();
 }
 
-function setZoom(next: number): void {
+function setZoom(next: number, fit = false): void {
+  fitted = fit;
   const old = zoom;
   zoom = Math.min(4, Math.max(0.25, next));
   // Keep the middle of the view where it was.
@@ -240,7 +262,7 @@ function setZoom(next: number): void {
 function fitZoom(): void {
   const widest = Math.max(1, ...pages.map((p) => p.w));
   // Room: the padding both sides and a vertical scroll bar.
-  setZoom(Math.min(1.6, (pagesEl.clientWidth - 64) / widest));
+  setZoom(Math.min(1.6, (pagesEl.clientWidth - 64) / widest), true);
 }
 
 function renderPage(p: PageView): void {
@@ -274,6 +296,7 @@ function renderPage(p: PageView): void {
 function snapshot(): void {
   history.push(placements.map((p) => ({ ...p })));
   if (history.length > 100) history.shift();
+  future.length = 0;
 }
 
 function changed(): void {
@@ -287,8 +310,65 @@ function changed(): void {
 function undo(): void {
   const prev = history.pop();
   if (!prev) return;
+  future.push(placements);
   placements = prev;
   if (selected !== null && !placements.some((p) => p.id === selected)) selected = null;
+  changed();
+}
+
+function redo(): void {
+  const next = future.pop();
+  if (!next) return;
+  history.push(placements);
+  placements = next;
+  if (selected !== null && !placements.some((p) => p.id === selected)) selected = null;
+  changed();
+}
+
+/** Half the width and height of the item's turned outline, as fractions of its page. */
+function halfOutline(p: Placement): { hx: number; hy: number } {
+  const view = pages[p.page];
+  const a = ((p.angle ?? 0) * Math.PI) / 180;
+  const c = Math.abs(Math.cos(a));
+  const s = Math.abs(Math.sin(a));
+  const w = p.fw * view.w;
+  const h = p.fh * view.h;
+  return { hx: (w * c + h * s) / 2 / view.w, hy: (w * s + h * c) / 2 / view.h };
+}
+
+/** Slides the item so its turned outline stays on the page (centred if it is bigger than the page). */
+function keepOnPage(p: Placement): void {
+  const { hx, hy } = halfOutline(p);
+  const cx = clamp(p.fx + p.fw / 2, Math.min(hx, 0.5), Math.max(1 - hx, 0.5));
+  const cy = clamp(p.fy + p.fh / 2, Math.min(hy, 0.5), Math.max(1 - hy, 0.5));
+  p.fx = cx - p.fw / 2;
+  p.fy = cy - p.fh / 2;
+}
+
+/** Whether the item's turned outline is on the page. */
+function onPage(p: Placement): boolean {
+  const { hx, hy } = halfOutline(p);
+  const cx = p.fx + p.fw / 2;
+  const cy = p.fy + p.fh / 2;
+  const e = 1e-9;
+  return cx - hx >= -e && cx + hx <= 1 + e && cy - hy >= -e && cy + hy <= 1 + e;
+}
+
+function position(el: HTMLElement, p: Placement): void {
+  el.style.left = `${p.fx * 100}%`;
+  el.style.top = `${p.fy * 100}%`;
+  el.style.width = `${p.fw * 100}%`;
+  el.style.height = `${p.fh * 100}%`;
+  el.style.transform = p.angle ? `rotate(${p.angle}deg)` : "";
+}
+
+/** A quarter turn clockwise for the selected item. */
+function turnSelected(): void {
+  const p = placements.find((q) => q.id === selected);
+  if (!p) return;
+  snapshot();
+  p.angle = ((p.angle ?? 0) + 90) % 360;
+  keepOnPage(p);
   changed();
 }
 
@@ -308,10 +388,7 @@ function drawStamps(): void {
         const el = document.createElement("div");
         el.className = "sg-stamp";
         el.dataset.id = String(p.id);
-        el.style.left = `${p.fx * 100}%`;
-        el.style.top = `${p.fy * 100}%`;
-        el.style.width = `${p.fw * 100}%`;
-        el.style.height = `${p.fh * 100}%`;
+        position(el, p);
         const img = document.createElement("img");
         img.src = p.png;
         img.alt = "";
@@ -328,7 +405,11 @@ function drawStamps(): void {
           const size = document.createElement("span");
           size.className = "sg-stamp-size";
           size.title = "Drag to resize";
-          el.append(del, size);
+          const turn = document.createElement("span");
+          turn.className = "sg-stamp-rot";
+          turn.title = "Drag to rotate (R turns it a quarter)";
+          turn.innerHTML = icon("rotate", 12);
+          el.append(del, size, turn);
         }
         return el;
       });
@@ -364,7 +445,7 @@ function place(page: number, fx: number, fy: number): void {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
-type Drag = { mode: "move" | "size"; id: number; layer: HTMLElement; x: number; y: number; start: Placement; moved: boolean };
+type Drag = { mode: "move" | "size" | "turn"; id: number; layer: HTMLElement; x: number; y: number; start: Placement; moved: boolean };
 let drag: Drag | null = null;
 
 pagesEl.addEventListener("pointerdown", (e) => {
@@ -384,8 +465,10 @@ pagesEl.addEventListener("pointerdown", (e) => {
     const id = Number(stampEl.dataset.id);
     const p = placements.find((q) => q.id === id)!;
     selected = id;
-    drag = { mode: target.closest(".sg-stamp-size") ? "size" : "move", id, layer, x: e.clientX, y: e.clientY, start: { ...p }, moved: false };
+    const mode = target.closest(".sg-stamp-rot") ? "turn" : target.closest(".sg-stamp-size") ? "size" : "move";
+    drag = { mode, id, layer, x: e.clientX, y: e.clientY, start: { ...p }, moved: false };
     layer.setPointerCapture(e.pointerId);
+    document.body.classList.toggle("sg-turning", mode === "turn");
     drawStamps();
     return;
   }
@@ -410,33 +493,69 @@ pagesEl.addEventListener("pointermove", (e) => {
   if (!drag.moved) {
     // The state before this drag goes on the undo list once, when it really starts.
     history.push(placements.map((q) => (q.id === drag!.id ? { ...drag!.start } : { ...q })));
+    future.length = 0;
     drag.moved = true;
   }
   const s = drag.start;
+  const a = ((s.angle ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
   if (drag.mode === "move") {
-    p.fx = clamp(s.fx + dx, 0, 1 - p.fw);
-    p.fy = clamp(s.fy + dy, 0, 1 - p.fh);
+    p.fx = s.fx + dx;
+    p.fy = s.fy + dy;
+    keepOnPage(p);
+  } else if (drag.mode === "turn") {
+    // The handle points from the centre to the pointer; it snaps straight near each quarter.
+    const cx = r.left + (s.fx + s.fw / 2) * r.width;
+    const cy = r.top + (s.fy + s.fh / 2) * r.height;
+    let deg = (Math.atan2(e.clientX - cx, cy - e.clientY) * 180) / Math.PI;
+    deg = ((deg % 360) + 360) % 360;
+    for (const q of [0, 90, 180, 270, 360]) if (Math.abs(deg - q) < 5) deg = q % 360;
+    p.angle = Math.round(deg) % 360;
+    keepOnPage(p);
   } else {
-    // Keep the shape: the width follows the pointer, the height keeps the ratio.
-    const ratio = s.fh / s.fw;
-    const minW = 12 / r.width;
-    let fw = clamp(s.fw + dx, minW, 1 - s.fx);
-    if (s.fy + fw * ratio > 1) fw = (1 - s.fy) / ratio;
-    p.fw = fw;
-    p.fh = fw * ratio;
+    // Keep the shape: the width follows the pointer along the item's own edge, the height keeps the
+    // ratio, and the (turned) top-left corner stays where it is.
+    const W = r.width;
+    const H = r.height;
+    const w0 = s.fw * W;
+    const h0 = s.fh * H;
+    const ratio = h0 / w0;
+    const tlx = s.fx * W + w0 / 2 - (w0 / 2) * cos + (h0 / 2) * sin;
+    const tly = s.fy * H + h0 / 2 - (w0 / 2) * sin - (h0 / 2) * cos;
+    const apply = (w: number) => {
+      const h = w * ratio;
+      const cx = tlx + (w / 2) * cos - (h / 2) * sin;
+      const cy = tly + (w / 2) * sin + (h / 2) * cos;
+      p.fw = w / W;
+      p.fh = h / H;
+      p.fx = (cx - w / 2) / W;
+      p.fy = (cy - h / 2) / H;
+    };
+    const along = (e.clientX - drag.x) * cos + (e.clientY - drag.y) * sin;
+    const want = Math.max(12, w0 + along);
+    apply(want);
+    if (!onPage(p)) {
+      // As big as still fits on the page.
+      let lo = 12;
+      let hi = want;
+      for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        apply(mid);
+        if (onPage(p)) lo = mid;
+        else hi = mid;
+      }
+      apply(lo);
+    }
   }
   const el = drag.layer.querySelector<HTMLElement>(`.sg-stamp[data-id="${p.id}"]`);
-  if (el) {
-    el.style.left = `${p.fx * 100}%`;
-    el.style.top = `${p.fy * 100}%`;
-    el.style.width = `${p.fw * 100}%`;
-    el.style.height = `${p.fh * 100}%`;
-  }
+  if (el) position(el, p);
 });
 
 pagesEl.addEventListener("pointerup", () => {
   if (drag?.moved) changed();
   drag = null;
+  document.body.classList.remove("sg-turning");
 });
 
 // ---------- save, copy, show, drag ----------
@@ -508,6 +627,7 @@ document.getElementById("open")!.addEventListener("click", () => void choosePdf(
 emptyEl.addEventListener("click", () => void choosePdf());
 saveBtn.addEventListener("click", () => void save());
 undoBtn.addEventListener("click", undo);
+redoBtn.addEventListener("click", redo);
 zoomIn.addEventListener("click", () => setZoom(zoom * 1.2));
 zoomOut.addEventListener("click", () => setZoom(zoom / 1.2));
 zoomFit.addEventListener("click", fitZoom);
@@ -540,12 +660,18 @@ document.addEventListener("keydown", (e) => {
     void save();
   } else if (typing) {
     return;
+  } else if ((cmd && key === "y") || (cmd && e.shiftKey && key === "z")) {
+    e.preventDefault();
+    redo();
   } else if (cmd && key === "z") {
     e.preventDefault();
     undo();
   } else if ((e.key === "Delete" || e.key === "Backspace") && selected !== null) {
     e.preventDefault();
     remove(selected);
+  } else if (key === "r" && !cmd && !e.altKey && selected !== null) {
+    e.preventDefault();
+    turnSelected();
   } else if (e.key === "Escape") {
     if (armed) disarm();
     else if (selected !== null) {
@@ -558,7 +684,8 @@ document.addEventListener("keydown", (e) => {
 let resizeTimer = 0;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = window.setTimeout(() => pdf && layout(), 150);
+  // Still on Fit: fit the new width (the page was cut off when the window got smaller).
+  resizeTimer = window.setTimeout(() => pdf && (fitted ? fitZoom() : layout()), 150);
 });
 
 void getCurrentWebview().onDragDropEvent((e) => {
