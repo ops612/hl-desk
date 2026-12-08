@@ -620,8 +620,20 @@ async function copy(): Promise<void> {
     headers: { "x-width": String(width), "x-height": String(height) },
   });
   copiedVersion = at;
-  flash("Copied");
+  // The Copy button says it on itself; Ctrl+C and the copy on leaving say it in the status.
+  if (copyBtn.textContent === "Copy") flash("Copied");
 }
+
+// Copy: the edits as they are now (they also copy by themselves on leaving or closing).
+const copyBtn = document.getElementById("copy") as HTMLButtonElement;
+copyBtn.title = `Copy the marked-up screenshot (${mod}C)`;
+let copyTimer = 0;
+copyBtn.addEventListener("click", () => {
+  copyBtn.textContent = "Copied ✓";
+  clearTimeout(copyTimer);
+  copyTimer = window.setTimeout(() => (copyBtn.textContent = "Copy"), 1500);
+  run(copy);
+});
 
 // Edits go to the clipboard by themselves: when the user leaves the editor (to paste
 // somewhere) and when it closes. Only once per change, so clipboard history gets one entry
