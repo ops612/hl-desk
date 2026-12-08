@@ -91,7 +91,7 @@ canvas { display: block; box-shadow: 0 1px 4px rgb(11 18 32 / 15%); }
 }
 .tr-panel-state { margin: 8px 0; color: var(--muted); font-size: 12px; }
 .tr-panel-state:empty { display: none; }
-.tr-get-btn { margin-top: 10px; height: 26px; padding: 0 10px; border-radius: var(--radius-sm); font-size: 11px; }
+.btn.tr-get-btn { margin-top: 10px; height: 26px; padding: 0 10px; border-radius: var(--radius-sm); font-size: 11px; }
 .tr-lines { margin: 0; padding: 0; list-style: none; }
 .tr-lines li { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .tr-lines li:last-child { border-bottom: 0; }

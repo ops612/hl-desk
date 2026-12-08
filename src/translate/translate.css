@@ -45,7 +45,7 @@ body.tr-page {
   padding: 0 var(--inset) 10px;
 }
 .tr-picker { position: relative; min-width: 0; }
-.tr-lang { max-width: 100%; height: 30px; padding: 0 10px; font-size: 12px; }
+.btn.tr-lang { max-width: 100%; height: 30px; padding: 0 10px; font-size: 12px; }
 .tr-lang span { overflow: hidden; text-overflow: ellipsis; }
 .tr-lang svg { flex: none; color: var(--muted); }
 /* Opens upwards over the text, so the card never has to grow for it. */
