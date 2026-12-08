@@ -205,7 +205,7 @@ async function addItem(kind: Kind, label: string, text: string, image: string): 
 /** Draw a signature with the mouse, trackpad or pen. */
 function signatureSheet(done: () => void): void {
   const { sheet, close } = openSheet("New signature");
-  const name = labelField("Name", "Signature");
+  const name = labelField("Name", "", "Signature");
   const pad = document.createElement("canvas");
   pad.className = "sg-pad";
   const row = document.createElement("div");
@@ -299,7 +299,7 @@ function signatureSheet(done: () => void): void {
     if (!png) return;
     save.disabled = true;
     try {
-      await addItem("signature", name.input.value || "Signature", "", png);
+      await addItem("signature", name.input.value.trim() || "Signature", "", png);
       close();
       done();
     } catch (e) {
@@ -315,7 +315,7 @@ async function pictureSheet(done: () => void): Promise<void> {
   const picked = await open({ multiple: false, filters: [{ name: "Pictures", extensions: PICTURE_TYPES }] });
   if (!picked || Array.isArray(picked)) return;
   const { sheet, close } = openSheet("New chop or picture");
-  const name = labelField("Name", "Company chop");
+  const name = labelField("Name", "", "Company chop");
   const preview = document.createElement("div");
   preview.className = "sg-preview";
   preview.innerHTML = `<span class="hint">Loading…</span>`;
@@ -359,7 +359,7 @@ async function pictureSheet(done: () => void): Promise<void> {
     if (!png) return;
     save.disabled = true;
     try {
-      await addItem("picture", name.input.value || "Picture", "", png);
+      await addItem("picture", name.input.value.trim() || "Company chop", "", png);
       close();
       done();
     } catch (e) {
