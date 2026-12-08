@@ -13,7 +13,13 @@ body.sg-page { user-select: none; -webkit-user-select: none; }
 .sg-zoom { display: inline-flex; align-items: center; gap: 2px; }
 .sg-zoom .icon-btn { height: 30px; font-size: 16px; }
 .sg-zoom .icon-btn:disabled { opacity: 0.4; cursor: default; }
-.sg-zoom-label { min-width: 44px; text-align: center; color: var(--muted); font-size: 12px; }
+.sg-zoom-label {
+  width: 52px; height: 30px; padding: 0 4px; border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: none; color: var(--muted); font: inherit; font-size: 12px; text-align: center; outline: none;
+}
+.sg-zoom-label:hover:not(:disabled) { border-color: var(--border); }
+.sg-zoom-label:focus { border-color: var(--indigo); background: var(--surface); color: var(--ink); }
+.sg-zoom-label:disabled { opacity: 0.4; }
 
 .sg-hint {
   flex: none; margin: 0; padding: 6px var(--inset); background: var(--indigo-tint); color: var(--indigo);

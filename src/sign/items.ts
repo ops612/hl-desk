@@ -214,6 +214,7 @@ function signatureSheet(done: () => void): void {
   const colors = [
     ["#0B1220", "Black"],
     ["#1F3A93", "Blue"],
+    ["#B3261E", "Red"],
   ];
   let color = colors[0][0];
   const swatches = colors.map(([c, title]) => {
