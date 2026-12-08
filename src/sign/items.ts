@@ -96,8 +96,12 @@ async function readFile(path: string): Promise<Uint8Array> {
 
 // ---------- sheets ----------
 
-/** A modal sheet; returns its box and a close function. Esc and a click outside close it. */
-export function openSheet(title: string): { sheet: HTMLElement; close: () => void } {
+/**
+ * A modal sheet; returns its box and a close function. Esc closes it; a press outside closes it
+ * only when `outsideCloses` (a question), so a stroke or click that strays off a signature or text
+ * sheet never throws away what was drawn or typed.
+ */
+export function openSheet(title: string, outsideCloses = false): { sheet: HTMLElement; close: () => void } {
   const back = document.createElement("div");
   back.className = "sg-sheet-back";
   const sheet = document.createElement("div");
@@ -121,16 +125,18 @@ export function openSheet(title: string): { sheet: HTMLElement; close: () => voi
     }
   };
   document.addEventListener("keydown", onKey, true);
-  back.addEventListener("pointerdown", (e) => {
-    if (e.target === back) close();
-  });
+  if (outsideCloses) {
+    back.addEventListener("pointerdown", (e) => {
+      if (e.target === back) close();
+    });
+  }
   return { sheet, close };
 }
 
 /** A Yes/No question in a sheet. */
 export function ask(title: string, text: string, yes: string, no = "Cancel"): Promise<boolean> {
   return new Promise((resolve) => {
-    const { sheet, close } = openSheet(title);
+    const { sheet, close } = openSheet(title, true);
     const p = document.createElement("p");
     p.textContent = text;
     const row = document.createElement("div");

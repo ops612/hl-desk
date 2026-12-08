@@ -11,7 +11,7 @@ body.sg-page { user-select: none; -webkit-user-select: none; }
 .sg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .sg-name.open { color: var(--ink); font-weight: 500; }
 .sg-zoom { display: inline-flex; align-items: center; gap: 2px; }
-.sg-zoom .icon-btn { font-size: 16px; }
+.sg-zoom .icon-btn { height: 30px; font-size: 16px; }
 .sg-zoom .icon-btn:disabled { opacity: 0.4; cursor: default; }
 .sg-zoom-label { min-width: 44px; text-align: center; color: var(--muted); font-size: 12px; }
 
@@ -109,6 +109,7 @@ body.sg-page { user-select: none; -webkit-user-select: none; }
 }
 .sg-done-drag span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 12px; }
 .sg-done-drag strong { font-weight: 600; }
+.sg-done-drag .sg-done-how { flex: none; color: var(--muted); font-size: 11px; }
 .sg-error { flex: none; margin: 0; padding: 6px var(--inset); color: var(--red); font-size: 12px; border-top: 1px solid var(--border); }
 .sg-footer { justify-content: space-between; gap: 12px; white-space: nowrap; overflow: hidden; }
 
