@@ -56,6 +56,34 @@ test("imageSpot on a page turned 90: the picture turns back with it", () => {
   assert.equal(spot.y, 0);
 });
 
+test("imageSpot with an item turned 90 clockwise: anchor at the turned picture's corner", () => {
+  // Same box as the upright test: shown 119 x 42.1 at (297.5, 210.5), centre (357, 231.55).
+  const spot = imageSpot(A4, { fx: 0.5, fy: 0.25, fw: 0.2, fh: 0.05, angle: 90 });
+  assert.equal(spot.rotate, -90);
+  assert.equal(spot.width, 119);
+  assert.equal(spot.height, 42.1);
+  // Turned a quarter clockwise, its own bottom-left corner is the footprint's shown top-left (335.95, 172.05).
+  assert.ok(Math.abs(spot.x - 335.95) < 1e-9);
+  assert.ok(Math.abs(spot.y - (842 - 172.05)) < 1e-9);
+});
+
+test("imageSpot keeps the picture's centre where it was shown, for any page turn and item angle", () => {
+  for (const rotation of [0, 90, 180, 270]) {
+    const box = { x: 10, y: 20, width: 595, height: 842, rotation };
+    const shown = shownSize(box);
+    for (const angle of [0, 30, 90, 200, 315]) {
+      const p = { fx: 0.3, fy: 0.6, fw: 0.25, fh: 0.08, angle };
+      const spot = imageSpot(box, p);
+      // pdf-lib turns the picture anticlockwise by `rotate` about (x, y); its centre lands here.
+      const t = (spot.rotate * Math.PI) / 180;
+      const cx = spot.x + (spot.width / 2) * Math.cos(t) - (spot.height / 2) * Math.sin(t);
+      const cy = spot.y + (spot.width / 2) * Math.sin(t) + (spot.height / 2) * Math.cos(t);
+      const [ex, ey] = toPdfPoint(box, (p.fx + p.fw / 2) * shown.width, (p.fy + p.fh / 2) * shown.height);
+      assert.ok(Math.abs(cx - ex) < 1e-6 && Math.abs(cy - ey) < 1e-6, `page ${rotation}, item ${angle}`);
+    }
+  }
+});
+
 /** All content stream text of page 0. */
 function pageContent(doc: PDFDocument): string {
   const contents = doc.getPages()[0].node.Contents();
@@ -94,6 +122,16 @@ test("stampPdf on a turned page draws the picture turned back", async () => {
   // cos 90 = 0 (pdf-lib writes 6e-17), sin 90 = 1: a quarter turn after moving to (59.5, 0).
   assert.match(text, /1 0 0 1 59\.5 0 cm/);
   assert.match(text, /0(\.0+\d*)? 1 -1 0(\.0+\d*)? 0 0 cm/);
+});
+
+test("stampPdf draws a turned item turned", async () => {
+  const src = await PDFDocument.create();
+  src.addPage([595, 842]);
+  const out = await stampPdf(await src.save(), [{ id: 1, page: 0, fx: 0.5, fy: 0.25, fw: 0.2, fh: 0.05, angle: 90, png: PNG }]);
+  const text = pageContent(await PDFDocument.load(out));
+  // A quarter turn clockwise is -90: cos 0, sin -1, after moving to the turned corner.
+  assert.match(text, /1 0 0 1 335\.95 669\.95 cm/);
+  assert.match(text, /0(\.0+\d*)? -1 1 0(\.0+\d*)? 0 0 cm/);
 });
 
 test("stampPdf refuses a password-protected PDF with EncryptedError", async () => {

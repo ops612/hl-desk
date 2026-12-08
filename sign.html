@@ -7,16 +7,19 @@
   </head>
   <body class="sg-page">
     <header class="sg-bar">
-      <button class="btn" id="open" type="button" title="Open a PDF (Ctrl+O)">Open PDF</button>
+      <button class="btn" id="open" type="button" title="Open a PDF (Ctrl+O)" data-icon="file">Open</button>
       <span class="sg-name" id="name">No PDF open</span>
       <span class="sg-zoom" role="group" aria-label="Zoom">
         <button class="icon-btn" id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out" disabled>−</button>
         <input class="sg-zoom-label" id="zoom-label" value="100%" inputmode="numeric" maxlength="4" aria-label="Zoom (type a percent, then Enter)" title="Type a zoom, for example 150, then Enter" disabled />
         <button class="icon-btn" id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in" disabled>+</button>
-        <button class="btn" id="zoom-fit" type="button" title="Fit the page width" disabled>Fit</button>
+        <button class="btn" id="zoom-fit" type="button" title="Fit the page width to the window" data-icon="fitWidth" disabled>Fit</button>
       </span>
-      <button class="btn" id="undo" type="button" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
-      <button class="btn-primary" id="save" type="button" title="Save a signed copy (Ctrl+S)" disabled>Save signed PDF</button>
+      <span class="sg-history" role="group" aria-label="Undo and redo">
+        <button class="icon-btn" id="undo" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>↶</button>
+        <button class="icon-btn" id="redo" type="button" aria-label="Redo" title="Redo (Ctrl+Y)" disabled>↷</button>
+      </span>
+      <button class="btn-primary" id="save" type="button" title="Save a signed copy (Ctrl+S)" data-icon="download" disabled>Save</button>
     </header>
     <p class="sg-hint" id="hint" role="status" hidden></p>
     <div class="sg-work">
@@ -29,14 +32,16 @@
       <aside class="sg-side" aria-label="Saved items">
         <div class="sg-side-head">
           <h2>Saved</h2>
-          <p class="hint">Click one, then click the page</p>
+          <p class="hint">Click or drag one onto the page</p>
         </div>
         <div class="sg-items" id="items"></div>
         <div class="sg-add">
           <span class="hint">Add</span>
-          <button class="btn sg-small" id="add-signature" type="button">Signature</button>
-          <button class="btn sg-small" id="add-picture" type="button" title="A chop, stamp or signature picture">Chop / picture</button>
-          <button class="btn sg-small" id="add-text" type="button" title="Bank details, name, address…">Text</button>
+          <div class="sg-add-row">
+            <button class="btn sg-add-btn" id="add-signature" type="button" title="Draw your signature" data-icon="pencil">Signature</button>
+            <button class="btn sg-add-btn" id="add-picture" type="button" title="A chop, stamp or signature picture" data-icon="stamp">Chop</button>
+            <button class="btn sg-add-btn" id="add-text" type="button" title="Bank details, name, address…" data-icon="letter">Text</button>
+          </div>
         </div>
       </aside>
     </div>

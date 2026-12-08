@@ -1,5 +1,5 @@
 // Outline icons for the popover (tabs, search, chips, rows, buttons, Settings headings).
-// From Feather (MIT, feathericons.com); "keyboard" from Tabler Icons (MIT, tabler.io/icons).
+// From Feather (MIT, feathericons.com); "keyboard", "fitWidth", "stamp" and "letter" from Tabler Icons (MIT, tabler.io/icons).
 // Drawn in currentColor with a 1.8 stroke, so CSS sets the colour (muted, indigo when selected).
 const PATHS = {
   clipboard: '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/>',
@@ -17,6 +17,12 @@ const PATHS = {
   globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
   sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
   keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M10 14h4"/>',
+  // Sign PDF window.
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>',
+  rotate: '<path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  fitWidth: '<path d="M7 8l-4 4 4 4"/><path d="M17 8l4 4-4 4"/><path d="M3 12h18"/>',
+  stamp: '<path d="M21 17.85H3c0-4.05 1.42-4.05 3.79-4.05 5.21 0 1.21-4.59 1.21-6.8a4 4 0 1 1 8 0c0 2.21-4 6.8 1.21 6.8 2.37 0 3.79 0 3.79 4.05z"/><path d="M5 21h14"/>',
+  letter: '<path d="M6 4h12"/><path d="M12 4v16"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;
