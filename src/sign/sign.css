@@ -1,8 +1,9 @@
 /* Sign PDF window (sign.html). Tokens and shared classes (.btn, .btn-primary, .icon-btn, .field,
    .footer, .hint) come from src/styles.css. Top to bottom: tool bar, place hint, pages with the
-   Saved panel on the right, the saved-copy bar, footer. */
+   Saved panel on the right, the saved-copy bar, footer. A rule that changes a shared class names
+   both classes (.btn.sg-small): the built app may load styles.css after this file. */
 body.sg-page { user-select: none; -webkit-user-select: none; }
-.sg-small { height: 26px; padding: 0 10px; font-size: 12px; border-radius: var(--radius-sm); }
+.btn.sg-small { height: 26px; padding: 0 10px; font-size: 12px; border-radius: var(--radius-sm); }
 
 .sg-bar {
   flex: none; display: flex; align-items: center; gap: 8px; padding: 8px var(--inset);
@@ -21,12 +22,15 @@ body.sg-page { user-select: none; -webkit-user-select: none; }
 .sg-zoom-label:focus { border-color: var(--indigo); background: var(--surface); color: var(--ink); }
 .sg-zoom-label:disabled { opacity: 0.4; }
 
+/* Floats over the top of the pages, so showing it never moves a page under the pointer; clicks
+   go through it to the page. */
 .sg-hint {
-  flex: none; margin: 0; padding: 6px var(--inset); background: var(--indigo-tint); color: var(--indigo);
-  border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 500;
+  position: absolute; z-index: 4; top: 0; left: 0; right: 260px; margin: 0; padding: 6px var(--inset);
+  background: var(--indigo-tint); color: var(--indigo); border-bottom: 1px solid var(--border);
+  font-size: 12px; font-weight: 500; pointer-events: none;
 }
 
-.sg-work { flex: 1; min-height: 0; display: flex; }
+.sg-work { position: relative; flex: 1; min-height: 0; display: flex; }
 .sg-pages {
   position: relative; flex: 1; min-width: 0; overflow: auto; background: var(--bg);
   display: flex; flex-direction: column; align-items: flex-start; gap: 24px; padding: 24px;
@@ -105,7 +109,7 @@ body.sg-dragging, body.sg-dragging * { cursor: grabbing !important; }
   font-size: 11px; line-height: 15px; white-space: pre; color: var(--ink);
 }
 .sg-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; padding-right: 22px; }
-.sg-item-del {
+.icon-btn.sg-item-del {
   position: absolute; right: 4px; bottom: 4px; width: auto; min-width: 24px; height: 22px; padding: 0 4px;
   font-size: 12px;
 }
@@ -116,7 +120,7 @@ body.sg-dragging, body.sg-dragging * { cursor: grabbing !important; }
   border-top: 1px solid var(--border);
 }
 .sg-add-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.sg-add-btn { flex-direction: column; gap: 3px; height: auto; padding: 7px 4px; font-size: 12px; border-radius: var(--radius-sm); }
+.btn.sg-add-btn { flex-direction: column; gap: 3px; height: auto; padding: 7px 4px; font-size: 12px; border-radius: var(--radius-sm); }
 .sg-add-btn svg { width: 17px; height: 17px; color: var(--indigo); }
 .sg-empty-items { margin: 8px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 
@@ -132,7 +136,7 @@ body.sg-dragging, body.sg-dragging * { cursor: grabbing !important; }
 .sg-done-drag strong { font-weight: 600; }
 .sg-done-drag .sg-done-how { flex: none; color: var(--muted); font-size: 11px; }
 .sg-error { flex: none; margin: 0; padding: 6px var(--inset); color: var(--red); font-size: 12px; border-top: 1px solid var(--border); }
-.sg-footer { justify-content: space-between; gap: 12px; white-space: nowrap; overflow: hidden; }
+.footer.sg-footer { justify-content: space-between; gap: 12px; white-space: nowrap; overflow: hidden; }
 
 /* Sheets: add a signature, picture or text; the unsaved-changes question. */
 .sg-sheet-back {

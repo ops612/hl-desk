@@ -44,7 +44,7 @@ canvas { display: block; box-shadow: 0 1px 4px rgb(11 18 32 / 15%); }
   background: var(--ink); color: #fff; font-size: 11px; white-space: nowrap; pointer-events: none;
 }
 
-/* Bottom bar: the wide "Drag to share" source, then Copy and Done. */
+/* Bottom bar: the wide "Drag to share" source, then Copy (edits also copy by themselves on leaving or closing). */
 .actions {
   display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border);
 }
@@ -63,7 +63,9 @@ canvas { display: block; box-shadow: 0 1px 4px rgb(11 18 32 / 15%); }
 .drag-text strong { font-weight: 500; }
 .drag-text span { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .drag-grip { flex: none; opacity: 0.7; }
+.actions #copy { flex: none; height: 40px; min-width: 76px; padding: 0 14px; border-radius: var(--radius); }
 #status { color: var(--indigo); font-size: 12px; white-space: nowrap; }
+#status:empty { display: none; }
 
 .foot {
   display: flex; justify-content: space-between; gap: 12px;
@@ -91,7 +93,7 @@ canvas { display: block; box-shadow: 0 1px 4px rgb(11 18 32 / 15%); }
 }
 .tr-panel-state { margin: 8px 0; color: var(--muted); font-size: 12px; }
 .tr-panel-state:empty { display: none; }
-.tr-get-btn { margin-top: 10px; height: 26px; padding: 0 10px; border-radius: var(--radius-sm); font-size: 11px; }
+.btn.tr-get-btn { margin-top: 10px; height: 26px; padding: 0 10px; border-radius: var(--radius-sm); font-size: 11px; }
 .tr-lines { margin: 0; padding: 0; list-style: none; }
 .tr-lines li { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .tr-lines li:last-child { border-bottom: 0; }
