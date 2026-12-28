@@ -1,0 +1,49 @@
+name: prompts-check
+on: { push: { branches: [spike/prompts-check] } }
+permissions: { contents: read, actions: read }
+env: { GH_TOKEN: "${{ github.token }}", BUILD: "52293380502", REF: "feature/prompts", NEW: "0.1.22" }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          foreach ($i in 1..120) { gh run download $env:BUILD -R ${{ github.repository }} -n HL-Desk-windows -D rel 2>$null; if ($LASTEXITCODE -eq 0) { break }; Remove-Item rel -Recurse -ErrorAction SilentlyContinue; Start-Sleep 10 }
+          gh release download v0.1.21 -R ops612/hl-desk-releases -p HL-Desk-setup.exe
+          Start-Process .\HL-Desk-setup.exe -ArgumentList "/S" -Wait
+          $exe = "$env:LOCALAPPDATA\HL Desk\hl-desk.exe"; "before: " + (Get-Item $exe).VersionInfo.ProductVersion
+          Start-Process $exe -ArgumentList "--hidden"; Start-Sleep 6
+          # As the updater starts it, over the running app.
+          Start-Process (Get-Item rel\*-setup.exe).FullName -ArgumentList "/P", "/R", "/UPDATE"
+          foreach ($i in 1..40) { Start-Sleep 2; if ((Get-Item $exe -EA SilentlyContinue).VersionInfo.ProductVersion -eq $env:NEW -and (Get-Process hl-desk -EA SilentlyContinue)) { break } }
+          Start-Sleep 6; "after: " + (Get-Item $exe).VersionInfo.ProductVersion
+          if ((Get-Item $exe).VersionInfo.ProductVersion -ne $env:NEW -or -not (Get-Process hl-desk -EA SilentlyContinue)) { throw "the update did not work" }
+          Stop-Process -Name hl-desk -Force; Start-Sleep 2
+          node win.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: win, path: out }
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: t }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.REF }}", path: r }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          cd r; npm ci --silent; mkdir -p .claude; cp -R ../t/harness .claude/harness
+          npm i --no-save --silent playwright; npx playwright install webkit >/dev/null
+          (npx vite --port 1532 >/dev/null 2>&1 &); sleep 4; cp ../t/webkit.mjs .; mkdir -p ../out; node webkit.mjs
+      - run: |
+          for i in $(seq 1 180); do gh run download $BUILD -R ${{ github.repository }} -n HL-Desk-macos-universal -D rel 2>/dev/null && break; rm -rf rel; sleep 10; done
+          hdiutil attach rel/*.dmg -nobrowse -mountpoint /tmp/m; cp -R "/tmp/m/HL Desk.app" /Applications/; open "/Applications/HL Desk.app" --args --hidden; sleep 10
+          pgrep -fl "HL Desk.app" || { echo "::error::the app is not running"; exit 1; }
+          D="$HOME/Library/Application Support/com.hobbyland.hldesk"; tail -8 "$D/hl-desk.log"; sqlite3 "$D/prompts.db" .schema | tee s.txt; grep -q tags_json s.txt; pkill -f "HL Desk.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac, path: out }
