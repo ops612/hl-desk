@@ -29,12 +29,26 @@ def call(tool, **a):
     t = p.stdout.decode("utf-8", "replace")
     try: return json.loads(t)
     except ValueError: return {"raw": t[:300] + p.stderr.decode("utf-8", "replace")[:300]}
+import anthropic, base64, io
+from PIL import ImageGrab
+SETUP = sys.argv[3]
+client = anthropic.Anthropic(base_url=os.environ["HL_GATEWAY_URL"], api_key=os.environ["HL_GATEWAY_TOKEN"], timeout=120)
+# Claude Haiku 5.5, USD per million tokens (prompts up to 100K). A job stops itself at USD 0.25.
+PRICE = {"input_tokens": 0.10, "cache_creation_input_tokens": 0.125, "cache_read_input_tokens": 0.01, "output_tokens": 0.50}
+spent = 0.0
 def ask(prompt):
-    body = {"model": MODEL, "stream": False, "think": False, "format": SCHEMA, "keep_alive": "60m",
-            "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 300},
-            "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": prompt}]}
-    r = urllib.request.Request("http://127.0.0.1:11434/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
-    return json.loads(json.loads(urllib.request.urlopen(r, timeout=600).read())["message"]["content"])
+    global spent
+    if spent > 0.25: raise SystemExit(f"stopped at USD {spent:.3f}")
+    content = [{"type": "text", "text": prompt}]
+    if SETUP == "picture":
+        f = io.BytesIO(); ImageGrab.grab().save(f, "PNG")
+        content.insert(0, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(f.getvalue()).decode()}})
+        content.insert(1, {"type": "text", "text": "Above: the whole screen now. Below: the same current window as a list of controls."})
+    r = client.messages.create(model=MODEL, max_tokens=8000, system=SYS, messages=[{"role": "user", "content": content}],
+        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": {**SCHEMA, "additionalProperties": False}}})
+    spent += sum((getattr(r.usage, k, 0) or 0) * p for k, p in PRICE.items()) / 1e6
+    if r.stop_reason != "end_turn": raise RuntimeError(f"stop_reason {r.stop_reason}")
+    return json.loads(next(x.text for x in r.content if x.type == "text"))
 def read(p):
     try: return open(p, "rb").read().decode("utf-8-sig", "replace").replace("\r\n", "\n").strip()
     except OSError: return None
@@ -95,10 +109,10 @@ def attempt(k):
           "edit": lambda: read(W + r"\order.txt") == ORDER.strip().replace("12\n", "15\n", 1),
           "total": lambda: (read(W + r"\total.txt") or "").replace(",", "") == "4736"}[TASK]()
     files = {f: read(os.path.join(W, f)) for f in os.listdir(W)}
-    res = dict(model=MODEL, task=TASK, attempt=k, passed=ok, claimed_done=claimed, steps=len(log), minutes=round((time.time() - t0) / 60, 1), files=files, log=log)
-    print("RESULT", json.dumps({x: res[x] for x in ("model", "task", "attempt", "passed", "claimed_done", "steps", "minutes")}), json.dumps(files, ensure_ascii=False), flush=True)
+    res = dict(model=MODEL + " " + SETUP, usd=round(spent, 4), task=TASK, attempt=k, passed=ok, claimed_done=claimed, steps=len(log), minutes=round((time.time() - t0) / 60, 1), files=files, log=log)
+    print("RESULT", json.dumps({x: res[x] for x in ("model", "task", "attempt", "passed", "claimed_done", "steps", "minutes", "usd")}), json.dumps(files, ensure_ascii=False), flush=True)
     open(f"{OUT}/run{k}.json", "w", encoding="utf-8").write(json.dumps(res, ensure_ascii=False, indent=1))
 srv = subprocess.Popen([E, "serve"], stdout=subprocess.DEVNULL); time.sleep(4)
 try:
-    for k in (1, 2): attempt(k)
+    for k in (1, 2, 3, 4): attempt(k)
 finally: kill(); subprocess.run([E, "stop"], timeout=20); srv.kill()
