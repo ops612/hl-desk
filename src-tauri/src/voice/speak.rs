@@ -8,7 +8,7 @@
 
 use std::{
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicIsize, AtomicU64, Ordering},
         Mutex,
     },
     time::Duration,
@@ -24,6 +24,8 @@ use crate::applog;
 
 const LABEL: &str = "speak";
 const VIEW_EVENT: &str = "speak://view";
+/// To the main window: stop the Notes recording (src/features/notes/index.ts).
+const STOP_NOTE_EVENT: &str = "voice://stop-note";
 /// Gap between the bar and the bottom of the work area, in points.
 const MARGIN: f64 = 48.0;
 const SHORT: Duration = Duration::from_millis(3500);
@@ -126,6 +128,13 @@ fn not_ready(app: &AppHandle) -> Option<(String, Option<&'static str>)> {
 }
 
 fn begin(app: &AppHandle) {
+    BEFORE.store(typing::front(), Ordering::SeqCst);
+    // The Notes mic is recording: these keys stop it, as they do in Notes with this switch off.
+    if crate::notes::recording() {
+        step(Phase::Opening, Phase::Idle);
+        let _ = app.emit_to("main", STOP_NOTE_EVENT, ());
+        return;
+    }
     if let Some((text, button)) = not_ready(app) {
         applog::info(&format!("speak: not started: {text}"));
         step(Phase::Opening, Phase::Idle);
@@ -151,13 +160,23 @@ fn begin(app: &AppHandle) {
         return;
     }
     applog::info("speak: listening");
-    let n = show(app, Show::Listening { language: super::language(app) });
-    hold_escape(app, true);
+    let n = {
+        // Stopped or cancelled already: whoever did that shows the next view.
+        let phase = lock(&PHASE);
+        if *phase != Phase::Listening {
+            return;
+        }
+        set_view(Show::Listening { language: super::language(app) })
+    };
+    publish(app);
+    sync_escape(app);
     // The recording ends by itself after MAX_RECORDING: write down what there is.
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(super::MAX_RECORDING);
-        if lock(&VIEW).n == n && step(Phase::Listening, Phase::Writing) {
+        // Locked apart: begin holds PHASE while it sets the view.
+        let current = lock(&VIEW).n == n;
+        if current && step(Phase::Listening, Phase::Writing) {
             finish(&app);
         }
     });
@@ -166,7 +185,7 @@ fn begin(app: &AppHandle) {
 /// The phase is Writing already.
 fn finish(app: &AppHandle) {
     let target = target(app);
-    hold_escape(app, false);
+    sync_escape(app);
     show(app, Show::Writing);
     let result = tauri::async_runtime::block_on(super::stop(app));
     // The bar goes first, so the next press starts a new one.
@@ -187,26 +206,37 @@ fn finish(app: &AppHandle) {
     }
 }
 
-/// Where the words go: the window in front. macOS: a click on Done can make HL Desk the front app,
-/// so the app in front when listening started is remembered (type_text brings it back).
-fn target(_app: &AppHandle) -> isize {
-    #[cfg(target_os = "macos")]
-    {
-        let now = typing::front();
-        if now != std::process::id() as isize {
-            return now;
-        }
-        BEFORE.load(Ordering::SeqCst) as isize
+/// Where the words go: the window (Windows) or app (macOS) in front. A click on Done must not make
+/// the bar the target, so then it is the one in front when listening started.
+fn target(app: &AppHandle) -> isize {
+    let now = typing::front();
+    if !is_bar(app, now) {
+        return now;
     }
-    #[cfg(not(target_os = "macos"))]
-    typing::front()
+    applog::info("speak: the bar was in front; using the window from the start");
+    BEFORE.load(Ordering::SeqCst)
 }
 
+#[cfg(windows)]
+fn is_bar(app: &AppHandle, window: isize) -> bool {
+    app.get_webview_window(LABEL).and_then(|w| w.hwnd().ok()).is_some_and(|h| h.0 as isize == window)
+}
+
+/// macOS: any click on the bar makes HL Desk the app in front. Its own Notes window counts as
+/// ours too, but then it was in front at the start as well.
 #[cfg(target_os = "macos")]
-static BEFORE: AtomicU64 = AtomicU64::new(0);
+fn is_bar(_app: &AppHandle, front: isize) -> bool {
+    front == std::process::id() as isize
+}
+
+/// What was in front when the shortcut was pressed.
+static BEFORE: AtomicIsize = AtomicIsize::new(0);
 
 /// Types the words, or copies them when they cannot be typed there. Returns what to say.
+/// Windows and macOS do not say whether a text field took the keys, so the words also go into HL
+/// Desk's own clipboard history; the computer's clipboard is left alone.
 fn deliver(app: &AppHandle, target: isize, text: &str) -> Option<(String, Duration)> {
+    crate::clipboard::remember_text(app, text);
     let typed = if typing::can_type(target) {
         typing::type_text(target, text)
     } else {
@@ -244,7 +274,6 @@ pub(crate) fn cancel(app: &AppHandle) {
     match was {
         Phase::Opening | Phase::Listening => {
             super::cancel();
-            hold_escape(app, false);
             applog::info("speak: cancelled");
             show(app, Show::Hidden);
         }
@@ -254,14 +283,19 @@ pub(crate) fn cancel(app: &AppHandle) {
         }
         Phase::Writing => {}
     }
+    sync_escape(app);
 }
 
 /// Esc cancels while listening. The bar never has the keyboard, so Esc is a global key just then.
-fn hold_escape(app: &AppHandle, on: bool) {
+/// Called after every change of phase, off the main thread: whoever comes last sets the key from
+/// the phase as it is by then, so Esc can never stay held.
+fn sync_escape(app: &AppHandle) {
+    static ESCAPE: Mutex<()> = Mutex::new(());
+    let _one = lock(&ESCAPE);
+    let on = *lock(&PHASE) == Phase::Listening;
     let escape = Shortcut::new(None, Code::Escape);
     let keys = app.global_shortcut();
-    let held = keys.is_registered(escape);
-    if on == held {
+    if on == keys.is_registered(escape) {
         return;
     }
     let result = if on {
@@ -293,16 +327,25 @@ fn message(app: &AppHandle, text: String, button: Option<&'static str>, time: Du
     });
 }
 
+/// Makes `show` the current view. Returns its number.
+fn set_view(show: Show) -> u64 {
+    let mut view = lock(&VIEW);
+    let n = N.fetch_add(1, Ordering::SeqCst) + 1;
+    *view = View { n, show };
+    n
+}
+
 /// Makes `show` the current view and tells the page. Returns its number.
 fn show(app: &AppHandle, show: Show) -> u64 {
-    let n = N.fetch_add(1, Ordering::SeqCst) + 1;
-    let hidden = matches!(show, Show::Hidden);
-    let view = View { n, show };
-    *lock(&VIEW) = view.clone();
-    #[cfg(target_os = "macos")]
-    if matches!(view.show, Show::Listening { .. }) {
-        BEFORE.store(typing::front().max(0) as u64, Ordering::SeqCst);
-    }
+    let n = set_view(show);
+    publish(app);
+    n
+}
+
+/// Tells the page the current view; creates the bar the first time.
+fn publish(app: &AppHandle) {
+    let view = lock(&VIEW).clone();
+    let hidden = matches!(view.show, Show::Hidden);
     match app.get_webview_window(LABEL) {
         Some(window) => {
             if hidden {
@@ -314,7 +357,6 @@ fn show(app: &AppHandle, show: Show) -> u64 {
         None if !hidden => create(app),
         None => {}
     }
-    n
 }
 
 fn create(app: &AppHandle) {

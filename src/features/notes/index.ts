@@ -43,7 +43,7 @@ const api = {
   dictate: () => invoke<boolean>("notes_dictate"),
   dictationStop: (end: boolean) => invoke<void>("notes_dictation_stop", { end }),
   // Offline voice to text (Settings switch; Rust: voice.rs).
-  voiceStatus: () => invoke<{ enabled: boolean; language: string }>("voice_status"),
+  voiceStatus: () => invoke<{ enabled: boolean; installed: boolean; language: string }>("voice_status"),
   voiceStop: () => invoke<string>("voice_stop"),
   voiceCancel: () => invoke<void>("voice_cancel"),
 };
@@ -485,9 +485,12 @@ export function mount(el: HTMLElement): void {
     renderVoice();
   });
 
+  // The shortcut is global while voice to text is on, so it reaches Rust, not this page.
+  void listen("voice://stop-note", () => stopDictation(true, "shortcut"));
+
   async function refreshOffline(): Promise<boolean> {
     const s = await api.voiceStatus().catch(() => null);
-    offlineOn = !!s?.enabled;
+    offlineOn = !!s?.enabled && s.installed;
     offlineLanguage = s?.language ?? "auto";
     renderVoice();
     return offlineOn;

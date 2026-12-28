@@ -64,8 +64,10 @@ const NO_ACCESS: &str = "HL Desk can't use the microphone. Turn it on in System 
 const SILENT: &str = "No sound was recorded. Check the microphone, and Settings > Privacy > Microphone > Let desktop apps access your microphone.";
 #[cfg(target_os = "macos")]
 const SILENT: &str = "No sound was recorded. Check the microphone, and System Settings > Privacy & Security > Microphone.";
-const MISSING: &str = "The voice model isn't downloaded. Turn it on again in Settings > Voice to text.";
+const MISSING: &str = "The voice model isn't downloaded. Press Retry in Settings > Voice to text.";
 const STILL_DOWNLOADING: &str = "The voice model is still downloading (Settings > Voice to text).";
+#[cfg(target_os = "macos")]
+const ASKING: &str = "Allow the microphone, then try again.";
 pub(crate) const NO_WORDS: &str = "No words heard. Try again.";
 
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
@@ -99,9 +101,19 @@ struct Progress {
     total: u64,
 }
 
-/// The Settings switch: the Notes mic then records here, and the shortcut is on.
-pub(crate) fn enabled(app: &AppHandle) -> bool {
+/// The Settings switch.
+fn enabled(app: &AppHandle) -> bool {
     settings::offline_voice(app)
+}
+
+/// Switched on and downloaded: the Notes mic records here.
+pub(crate) fn ready(app: &AppHandle) -> bool {
+    enabled(app) && installed(app)
+}
+
+/// Whether "Speak to type" takes its keys: ready, or downloading (the bar then says how far).
+pub(crate) fn wants_keys(app: &AppHandle) -> bool {
+    enabled(app) && (installed(app) || DOWNLOADING.load(Ordering::SeqCst))
 }
 
 /// The chosen language, "auto" when the saved one is not known.
@@ -167,7 +179,7 @@ async fn voice_set_enabled(app: AppHandle, on: bool) -> Result<Option<String>, S
     if !on {
         speak::cancel(&app);
     }
-    Ok(crate::shortcuts::set_speak(&app, on).err())
+    Ok(crate::shortcuts::set_speak(&app, wants_keys(&app)).err())
 }
 
 #[tauri::command]
@@ -188,16 +200,18 @@ fn voice_set_script(app: AppHandle, script: String) -> Result<(), String> {
     settings::set_voice_script(&app, &script)
 }
 
-/// Downloads the model (progress on `on_progress`). Ok at once when it is already there.
+/// Downloads the model (progress on `on_progress`). Ok at once when it is already there; with a
+/// line for Settings when the "Speak to type" keys could not be taken.
 #[tauri::command]
-async fn voice_download(app: AppHandle, on_progress: Channel<Progress>) -> Result<(), String> {
+async fn voice_download(app: AppHandle, on_progress: Channel<Progress>) -> Result<Option<String>, String> {
     if installed(&app) {
         let _ = on_progress.send(Progress { done: MODEL.size, total: MODEL.size });
-        return Ok(());
+        return Ok(None);
     }
     if DOWNLOADING.swap(true, Ordering::SeqCst) {
         return Err("The voice model is already downloading.".into());
     }
+    let _ = crate::shortcuts::set_speak(&app, wants_keys(&app));
     applog::info(&format!("voice: downloading {} ({} bytes) from {MODEL_URL}", MODEL.name, MODEL.size));
     let result = async {
         let target = model_path(&app)?;
@@ -212,6 +226,7 @@ async fn voice_download(app: AppHandle, on_progress: Channel<Progress>) -> Resul
     }
     .await;
     DOWNLOADING.store(false, Ordering::SeqCst);
+    let keys = crate::shortcuts::set_speak(&app, wants_keys(&app)).err();
     match result {
         Ok(()) => {
             applog::info("voice: model downloaded");
@@ -221,7 +236,7 @@ async fn voice_download(app: AppHandle, on_progress: Channel<Progress>) -> Resul
                     applog::info("voice: the old English model was removed");
                 }
             }
-            Ok(())
+            Ok(keys)
         }
         Err(e) => {
             applog::error(&format!("voice: model download failed: {e}"));
@@ -245,6 +260,28 @@ async fn voice_stop(app: AppHandle) -> Result<String, String> {
 #[tauri::command]
 async fn voice_cancel() {
     cancel();
+}
+
+/// Test hook (no window): `hl-desk.exe --voice-test <model.gguf> <16 kHz mono wav>...` writes down
+/// each recording with the engine and silence detector installed next to the app, one line per
+/// file, to <temp>/hl-desk-voice-test.txt, then the app exits. CI runs the installed app with it.
+pub fn cli_test(args: &[String]) -> bool {
+    let Some(at) = args.iter().position(|a| a == "--voice-test") else { return false };
+    let model = PathBuf::from(args.get(at + 1).cloned().unwrap_or_default());
+    let vad = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(VAD_FILE))).unwrap_or_default();
+    let mut lines = Vec::new();
+    for path in args.iter().skip(at + 2) {
+        let result = hound::WavReader::open(path).map_err(|e| e.to_string()).and_then(|mut wav| {
+            let pcm: Vec<f32> = wav.samples::<i16>().flatten().map(|s| s as f32 / 32768.0).collect();
+            let start = Instant::now();
+            let heard = engine::transcribe(&model, &vad, &pcm, None)?;
+            let text = text::finish(&heard.text, heard.language.as_deref(), text::SCRIPTS[0]);
+            Ok(format!("{} ms of audio | {} ms | {text}", pcm.len() / 16, start.elapsed().as_millis()))
+        });
+        lines.push(format!("{path} | {}", result.unwrap_or_else(|e| format!("ERROR {e}"))));
+    }
+    let _ = std::fs::write(std::env::temp_dir().join("hl-desk-voice-test.txt"), lines.join("\n"));
+    true
 }
 
 pub fn commands() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
@@ -428,6 +465,12 @@ pub(crate) fn start(app: &AppHandle) -> Result<(), String> {
         let downloading = DOWNLOADING.load(Ordering::SeqCst);
         applog::error(&format!("voice: model missing (downloading: {downloading})"));
         return Err(if downloading { STILL_DOWNLOADING } else { MISSING }.into());
+    }
+    #[cfg(target_os = "macos")]
+    match mac::microphone() {
+        mac::Microphone::Allowed => {}
+        mac::Microphone::Asking => return Err(ASKING.into()),
+        mac::Microphone::Denied => return Err(NO_ACCESS.into()),
     }
     // The lock is held only for these quick steps, never while the microphone opens.
     let ticket = lock(&RECORDING).begin(finished).ok_or("Already listening.")?;

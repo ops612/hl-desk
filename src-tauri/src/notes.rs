@@ -204,6 +204,11 @@ pub(crate) fn keep_open() -> bool {
     now_ms() < DICTATING_UNTIL.load(Ordering::SeqCst)
 }
 
+/// The Notes mic is recording with voice.rs (or writing it down).
+pub(crate) fn recording() -> bool {
+    OFFLINE_STARTED.load(Ordering::SeqCst) && keep_open()
+}
+
 /// What this computer offers. off: macOS dictation looks turned off in System Settings.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -361,7 +366,8 @@ fn send_mac_dictation(app: &AppHandle, action: objc2::runtime::Sel) -> Result<bo
 async fn notes_dictate(app: AppHandle) -> Result<bool, String> {
     // Offline voice to text: record from the default microphone (voice.rs); the page stops it
     // with voice_stop and inserts the text itself.
-    OFFLINE_STARTED.store(crate::voice::enabled(&app), Ordering::SeqCst);
+    // On but not downloaded yet: the computer's dictation, as before.
+    OFFLINE_STARTED.store(crate::voice::ready(&app), Ordering::SeqCst);
     if OFFLINE_STARTED.load(Ordering::SeqCst) {
         DICTATING_UNTIL.store(now_ms() + OFFLINE_KEEP_OPEN_MS, Ordering::SeqCst);
         let result = crate::voice::start(&app);

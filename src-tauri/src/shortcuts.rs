@@ -145,16 +145,14 @@ fn run(app: &AppHandle, id: &str) {
     }
 }
 
-/// "Speak to type" holds its keys only while voice to text is on (Settings), so other apps keep
-/// them until then. Its combo can still be changed.
+/// "Speak to type" takes its keys only while it can be used (voice.rs wants_keys), so other apps
+/// keep them until then. Its combo can still be changed.
 static SPEAK_ON: AtomicBool = AtomicBool::new(false);
-
-fn holds_keys(id: &str) -> bool {
-    id != "speak" || SPEAK_ON.load(Ordering::SeqCst)
-}
+/// It really holds them. Releasing keys it does not hold could release another shortcut's.
+static SPEAK_HELD: AtomicBool = AtomicBool::new(false);
 
 fn register(app: &AppHandle, id: &'static str, shortcut: Shortcut) -> Result<(), String> {
-    if !holds_keys(id) {
+    if id == "speak" && !SPEAK_ON.load(Ordering::SeqCst) {
         return Ok(());
     }
     app.global_shortcut()
@@ -164,11 +162,15 @@ fn register(app: &AppHandle, id: &'static str, shortcut: Shortcut) -> Result<(),
                 run(app, id);
             }
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if id == "speak" {
+        SPEAK_HELD.store(true, Ordering::SeqCst);
+    }
+    Ok(())
 }
 
 fn unregister(app: &AppHandle, id: &str, shortcut: Shortcut) {
-    if !holds_keys(id) {
+    if id == "speak" && !SPEAK_HELD.swap(false, Ordering::SeqCst) {
         return;
     }
     if let Err(e) = app.global_shortcut().unregister(shortcut) {
@@ -176,24 +178,33 @@ fn unregister(app: &AppHandle, id: &str, shortcut: Shortcut) {
     }
 }
 
-/// Voice to text was turned on or off: takes or releases the "Speak to type" keys. An error is
-/// the line for Settings.
+/// Voice to text can or cannot be used now: takes or releases the "Speak to type" keys. An error
+/// is the line for Settings. Any thread but the main one: the work is done there, as every other
+/// change of the shortcuts is, so two of them cannot wait for each other.
 pub fn set_speak(app: &AppHandle, on: bool) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(set_speak_now(&handle, on));
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+fn set_speak_now(app: &AppHandle, on: bool) -> Result<(), String> {
     let state = lock();
     let Some(entry) = state.current.get("speak") else { return Ok(()) };
-    if on == SPEAK_ON.load(Ordering::SeqCst) {
-        return Ok(());
-    }
+    SPEAK_ON.store(on, Ordering::SeqCst);
     if !on {
-        if !state.paused {
-            unregister(app, "speak", entry.shortcut);
-        }
-        SPEAK_ON.store(false, Ordering::SeqCst);
+        unregister(app, "speak", entry.shortcut);
         return Ok(());
     }
-    SPEAK_ON.store(true, Ordering::SeqCst);
-    if state.paused {
+    if state.paused || SPEAK_HELD.load(Ordering::SeqCst) {
         return Ok(());
+    }
+    if let Some(other) = clash("speak", &entry.shortcut, &state.current) {
+        applog::info(&format!("shortcuts: speak {} is used by {other}", entry.combo));
+        return Err("Another HL Desk shortcut uses the Speak to type keys. Pick other keys under Shortcuts.".into());
     }
     register(app, "speak", entry.shortcut).map_err(|e| {
         applog::warn(&format!("shortcuts: could not register speak {} (another app may use it): {e}", entry.combo));
@@ -203,7 +214,7 @@ pub fn set_speak(app: &AppHandle, on: bool) -> Result<(), String> {
 
 /// Called once at start-up, before the device capture key (screenshot/keys.rs).
 pub fn init(app: &AppHandle) {
-    SPEAK_ON.store(crate::voice::enabled(app), Ordering::SeqCst);
+    SPEAK_ON.store(crate::voice::wants_keys(app), Ordering::SeqCst);
     let saved = crate::settings::shortcuts(app);
     let mut state = lock();
     for id in IDS {

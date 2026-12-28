@@ -66,8 +66,9 @@ export function mountVoiceSettings(el: HTMLElement): void {
     const channel = new Channel<Progress>();
     channel.onmessage = progress;
     let failed: string | null = null;
+    let keys: string | null = null;
     try {
-      await invoke("voice_download", { onProgress: channel });
+      keys = await invoke<string | null>("voice_download", { onProgress: channel });
     } catch (e) {
       log("error", `model download: ${e}`);
       failed = String(e);
@@ -75,6 +76,7 @@ export function mountVoiceSettings(el: HTMLElement): void {
     downloading = false;
     await refresh();
     if (failed && sw.checked) showError(failed, true);
+    else if (keys && sw.checked) showError(keys);
   }
 
   function show(s: VoiceStatus): void {

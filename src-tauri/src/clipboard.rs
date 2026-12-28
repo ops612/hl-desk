@@ -377,6 +377,12 @@ fn record_text(conn: &Connection, text: &str) -> bool {
     }
 }
 
+/// Keeps a text in the history without touching the computer's clipboard (words spoken with
+/// voice/speak.rs), and tells the list.
+pub(crate) fn remember_text(app: &AppHandle, text: &str) {
+    on_copy(app, Copied::Text(text.to_string()));
+}
+
 fn file_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(path)
 }

@@ -246,16 +246,6 @@ jobs:
           retention-days: 14
           compression-level: 0
 
-      # The app links to the voice engine's DLLs: without them it does not start.
-      - name: Check the installer's contents
-        shell: bash
-        run: |
-          set -euo pipefail
-          7z l src-tauri/target/release/bundle/nsis/*-setup.exe > list.txt
-          for f in transcribe.dll ggml.dll ggml-base.dll ggml-cpu-x64.dll ggml-cpu-sandybridge.dll ggml-cpu-haswell.dll vcruntime140.dll msvcp140.dll silero-vad-v6.2-F32.gguf; do
-            grep -qi "$f" list.txt || { echo "::error::$f is not in the installer"; exit 1; }
-          done
-
       # The voice model for the voice test (voice/engine.rs), from the pinned URL in voice.rs,
       # checked against its pinned sha256; cached between runs.
       - name: Cache the voice model
@@ -276,6 +266,27 @@ jobs:
           f=~/voice-models/$(basename "$url")
           [ -s "$f" ] || curl -fsSL --retry 5 -o "$f" "$url"
           echo "$sha  $f" | sha256sum -c -
+
+      # Installs the app as an update would, then runs it: it links to the voice engine's DLLs and
+      # does not start without them next to it, and a broken app cannot update itself back.
+      - name: Install it and run it
+        shell: pwsh
+        run: |
+          $setup = (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
+          $dir = Join-Path $env:RUNNER_TEMP "installed"
+          Start-Process $setup -ArgumentList "/S", "/D=$dir" -Wait
+          Get-ChildItem $dir | Format-Table Name, Length
+          $need = "transcribe.dll","ggml.dll","ggml-base.dll","ggml-cpu-x64.dll","ggml-cpu-sandybridge.dll","ggml-cpu-haswell.dll","vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","silero-vad-v6.2-F32.gguf"
+          foreach ($f in $need) { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f is not next to the installed app" } }
+          $exe = (Get-ChildItem $dir -Filter *.exe | Where-Object Name -notmatch "uninstall").FullName
+          $model = (Get-Item "$HOME/voice-models/*.gguf").FullName
+          $wav = (Get-Item src-tauri/tests/fixtures/voice-yue.wav).FullName
+          $env:PATH = "$env:SystemRoot\System32"
+          $p = Start-Process $exe -ArgumentList "--voice-test", "`"$model`"", "`"$wav`"" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "the installed app ended with $($p.ExitCode)" }
+          $out = Get-Content (Join-Path $env:TEMP "hl-desk-voice-test.txt") -Encoding UTF8 -Raw
+          Write-Host $out
+          if ($out -notmatch [regex]::Escape([string][char]0x6C38 + [char]0x591C)) { throw "the installed app did not write down the test sentence" }
 
       # Rust unit tests (after the build, so ../dist exists for generate_context!), including the
       # real model on the recordings in src-tauri/tests/fixtures.

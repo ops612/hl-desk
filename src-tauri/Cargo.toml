@@ -51,6 +51,8 @@ tokio = { version = "1", default-features = false, features = ["sync", "time"] }
 # Chinese (voice/text.rs, OpenCC's tables, Apache-2.0). The engine itself: transcribe-cpp below.
 cpal = "0.18"
 ferrous-opencc = "0.2.3"
+# Reads the test recordings (voice/engine.rs tests, and the --voice-test hook CI runs).
+hound = "3.5"
 
 # macOS pasteboard access for the clipboard feature: changeCount polling and skipping
 # org.nspasteboard.ConcealedType (password managers). NSEvent, NSScreen, NSWindow: the translate
@@ -94,10 +96,6 @@ features = ["metal"]
 [target.'cfg(all(target_os = "macos", not(target_arch = "aarch64")))'.dependencies.transcribe-cpp]
 version = "0.6.0"
 default-features = false
-
-[dev-dependencies]
-# Reads the voice test recordings (voice/engine.rs tests).
-hound = "3.5"
 
 [profile.release]
 codegen-units = 1
