@@ -1,7 +1,7 @@
 name: release-check
 on: { push: { branches: [spike/release-check] } }
 permissions: { contents: read, actions: read }
-env: { GH_TOKEN: "${{ github.token }}", BUILD: "52256677025", MODEL: "https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/e4e16599b900eb0cb36e524514756bb92eb092b7/Qwen3-ASR-0.6B-Q4_K_M.gguf" }
+env: { GH_TOKEN: "${{ github.token }}", BUILD: "52252325058", MODEL: "https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/e4e16599b900eb0cb36e524514756bb92eb092b7/Qwen3-ASR-0.6B-Q4_K_M.gguf" }
 jobs:
   mac:
     strategy: { fail-fast: false, matrix: { os: [macos-14, macos-latest] } }
