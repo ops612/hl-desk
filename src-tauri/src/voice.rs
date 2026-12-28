@@ -54,6 +54,8 @@ pub(crate) const MAX_RECORDING: Duration = Duration::from_secs(120);
 const LEVEL_EVERY: Duration = Duration::from_millis(100);
 /// Event with the peak (0..1) of the samples recorded since the last one.
 const LEVEL_EVENT: &str = "voice://level";
+/// Event with the model download's Progress, for the bar.
+const DOWNLOAD_EVENT: &str = "voice://download";
 
 const NO_MIC: &str = "No microphone found. Plug one in, or turn it on in your sound settings.";
 #[cfg(not(target_os = "macos"))]
@@ -220,13 +222,19 @@ async fn voice_download(app: AppHandle, on_progress: Channel<Progress>) -> Resul
         let client = crate::translate::http_client()?;
         let report = |done: u64| {
             DOWNLOADED.store(done, Ordering::SeqCst);
-            let _ = on_progress.send(Progress { done, total: MODEL.size });
+            let progress = Progress { done, total: MODEL.size };
+            let _ = app.emit(DOWNLOAD_EVENT, progress.clone());
+            let _ = on_progress.send(progress);
         };
         crate::translate::download_file(&client, dir, MODEL_URL, &MODEL, &report).await
     }
     .await;
     DOWNLOADING.store(false, Ordering::SeqCst);
     let keys = crate::shortcuts::update_speak(&app).err();
+    // Switched off meanwhile: nobody waits for it.
+    if enabled(&app) {
+        speak::download_ended(&app, result.is_ok(), keys.is_none());
+    }
     match result {
         Ok(()) => {
             applog::info("voice: model downloaded");

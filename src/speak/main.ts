@@ -7,6 +7,9 @@ import "@fontsource/ibm-plex-sans/500.css";
 import "../styles.css";
 import "../features/notes/voice-indicator.css";
 import "./speak.css";
+import { downloadLine, downloadPart } from "../features/notes/download";
+import { formatCombo } from "../shortcuts/combo";
+import { isMac } from "../shortcuts/current";
 import { languageName } from "../features/notes/languages";
 import { barScales, clock, meterState, onLevel, type Meter } from "../features/notes/voice-meter";
 
@@ -14,6 +17,8 @@ type View = { n: number } & (
   | { kind: "hidden" }
   | { kind: "listening"; language: string }
   | { kind: "writing" }
+  | { kind: "downloading"; done: number; total: number }
+  | { kind: "ready"; combo: string }
   | { kind: "message"; text: string; button: "accessibility" | "microphone" | null }
 );
 
@@ -23,6 +28,7 @@ const bars = $("bars");
 const dots = $("dots");
 const text = $("text");
 const info = $("info");
+const progress = $("progress");
 const action = $<HTMLButtonElement>("action");
 const close = $<HTMLButtonElement>("close");
 
@@ -37,7 +43,8 @@ function draw(): void {
   const silent = listening && meter !== null && meterState(meter, Date.now()) === "silent";
   bars.hidden = !listening || silent;
   dots.hidden = view.kind !== "writing";
-  info.hidden = !listening || silent;
+  info.hidden = !(listening || view.kind === "downloading") || silent;
+  progress.hidden = view.kind !== "downloading";
   close.hidden = !(listening || (view.kind === "message" && view.button));
   action.hidden = !(listening || (view.kind === "message" && view.button));
   bar.classList.toggle("plain", close.hidden);
@@ -48,6 +55,12 @@ function draw(): void {
     action.textContent = "Done";
   } else if (view.kind === "writing") {
     text.textContent = "Writing";
+  } else if (view.kind === "downloading") {
+    text.textContent = "Voice is still downloading";
+    info.textContent = downloadLine(view);
+    progress.querySelector("i")!.style.width = `${downloadPart(view) * 100}%`;
+  } else if (view.kind === "ready") {
+    text.textContent = `Voice is ready. Press ${formatCombo(view.combo, isMac, true)} and speak.`;
   } else if (view.kind === "message") {
     text.textContent = view.text;
     action.textContent = "Open Mac settings";
@@ -86,6 +99,11 @@ void listen<number>("voice://level", (e) => {
   meter = onLevel(meter, e.payload, Date.now());
   const scales = barScales(e.payload);
   bars.querySelectorAll("i").forEach((el, i) => (el.style.transform = `scaleY(${scales[i].toFixed(2)})`));
+});
+void listen<{ done: number; total: number }>("voice://download", (e) => {
+  if (view.kind !== "downloading") return;
+  view = { ...view, ...e.payload };
+  draw();
 });
 window.setInterval(() => view.kind === "listening" && draw(), 250);
 

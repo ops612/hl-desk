@@ -197,6 +197,10 @@ const welcomeItems: GuideRow[] = [
 // "New in HL Desk" (What's new on the Updated line): rows per version. A later release adds an
 // entry; a version without one shows the newest entry.
 const whatsNew: Record<string, GuideRow[]> = {
+  "0.1.21": [
+    ["Speak to type", "Turn on in Settings, click in any app, press and speak", speakKeys, ICON_MIC, true],
+    ["See the download", "A progress bar in Settings, and a notice when voice is ready", [], ICON_IMAGE, true],
+  ],
   "0.1.20": [
     ["Speak to type", "Turn on in Settings, click in any app, press and speak", speakKeys, ICON_MIC, true],
     ["Choose your language", "Cantonese, Mandarin, English and 27 more, in 繁體 or 简体", [], ICON_TRANSLATE, true],

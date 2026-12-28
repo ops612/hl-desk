@@ -30,6 +30,8 @@ const STOP_NOTE_EVENT: &str = "voice://stop-note";
 const MARGIN: f64 = 48.0;
 const SHORT: Duration = Duration::from_millis(3500);
 const LONG: Duration = Duration::from_secs(8);
+/// The end of the download: nobody is waiting for it, so it stays longer.
+const NOTICE: Duration = Duration::from_secs(12);
 /// Stopped sooner than this after it started: a double press, not words.
 const TOO_SHORT: Duration = Duration::from_millis(500);
 
@@ -53,6 +55,10 @@ enum Show {
     Hidden,
     Listening { language: String },
     Writing,
+    /// The model is on its way; the page follows super::DOWNLOAD_EVENT from here on.
+    Downloading { done: u64, total: u64 },
+    /// It has arrived: "Voice is ready", with the keys to press.
+    Ready { combo: String },
     /// `button`: "accessibility" or "microphone" (macOS settings), or none.
     Message { text: String, button: Option<&'static str> },
 }
@@ -108,28 +114,25 @@ pub(crate) fn toggle(app: &AppHandle) {
     }
 }
 
-/// Why listening cannot start: the line and its button.
-fn not_ready(app: &AppHandle) -> Option<(String, Option<&'static str>)> {
+/// Why listening cannot start.
+fn not_ready(app: &AppHandle) -> Option<Show> {
+    let message = |text: &str, button| Some(Show::Message { text: text.into(), button });
     if !super::installed(app) {
-        let text = if super::DOWNLOADING.load(Ordering::SeqCst) {
-            let mb = |bytes: u64| bytes / 1_000_000;
-            let done = super::DOWNLOADED.load(Ordering::SeqCst);
-            format!("Voice is still downloading: {} of {} MB", mb(done), mb(super::MODEL.size))
-        } else {
-            super::MISSING.to_string()
-        };
-        return Some((text, None));
+        if super::DOWNLOADING.load(Ordering::SeqCst) {
+            return Some(Show::Downloading { done: super::DOWNLOADED.load(Ordering::SeqCst), total: super::MODEL.size });
+        }
+        return message(super::MISSING, None);
     }
     #[cfg(target_os = "macos")]
     {
         use super::mac::{may_type, microphone, Microphone};
         if !may_type() {
-            return Some(("Allow HL Desk to type for you".into(), Some("accessibility")));
+            return message("Allow HL Desk to type for you", Some("accessibility"));
         }
         match microphone() {
             Microphone::Allowed => {}
-            Microphone::Asking => return Some(("Allow the microphone, then try again.".into(), None)),
-            Microphone::Denied => return Some(("Allow HL Desk to use the microphone".into(), Some("microphone"))),
+            Microphone::Asking => return message("Allow the microphone, then try again.", None),
+            Microphone::Denied => return message("Allow HL Desk to use the microphone", Some("microphone")),
         }
     }
     None
@@ -143,10 +146,10 @@ fn begin(app: &AppHandle) {
         let _ = app.emit_to("main", STOP_NOTE_EVENT, ());
         return;
     }
-    if let Some((text, button)) = not_ready(app) {
-        applog::info(&format!("speak: not started: {text}"));
+    if let Some(why) = not_ready(app) {
+        applog::info("speak: not ready, not started");
         step(Phase::Opening, Phase::Idle);
-        message(app, text, button, LONG);
+        flash(app, why, LONG);
         return;
     }
     let path = super::model_path(app);
@@ -334,9 +337,25 @@ fn sync_escape(app: &AppHandle) {
 
 // ---------- the bar ----------
 
-/// Shows a line for `time`, unless something newer is shown meanwhile.
+/// The model download ended (voice.rs): says so on screen, as Settings is most likely closed by
+/// then. `free`: the keys could be taken.
+pub(super) fn download_ended(app: &AppHandle, ok: bool, free: bool) {
+    let line = |text: &str| Show::Message { text: text.into(), button: None };
+    let what = match (ok, free, crate::shortcuts::combo("speak")) {
+        (false, ..) => line("The voice download stopped. Press Retry in Settings."),
+        (true, true, Some(combo)) => Show::Ready { combo },
+        (true, ..) => line("Voice is ready. Choose its keys in Settings, under Shortcuts."),
+    };
+    flash(app, what, NOTICE);
+}
+
 fn message(app: &AppHandle, text: String, button: Option<&'static str>, time: Duration) {
-    let n = show(app, Show::Message { text, button });
+    flash(app, Show::Message { text, button }, time);
+}
+
+/// Shows a view for `time`, unless something newer is shown meanwhile.
+fn flash(app: &AppHandle, what: Show, time: Duration) {
+    let n = show(app, what);
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(time);
@@ -571,5 +590,8 @@ mod tests {
         let view = View { n: 3, show: Show::Message { text: "Hi".into(), button: None } };
         let json = serde_json::to_value(view).unwrap();
         assert_eq!(json, serde_json::json!({ "n": 3, "kind": "message", "text": "Hi", "button": null }));
+        let view = View { n: 4, show: Show::Downloading { done: 1, total: 2 } };
+        let json = serde_json::to_value(view).unwrap();
+        assert_eq!(json, serde_json::json!({ "n": 4, "kind": "downloading", "done": 1, "total": 2 }));
     }
 }
