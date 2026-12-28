@@ -113,13 +113,14 @@ export function mount(el: HTMLElement): void {
   /** All tag filters are shown, not only the first two lines. */
   let moreTags = false;
   let draft: Draft | null = null;
-  /** The open prompt's name and text when it was opened. */
-  let opened = { name: "", body: "" };
+  /** The open prompt's name and text as last written: when it was opened, and after every edit that
+   *  adds something. Deleting text leaves it as it was, for the Undo of an emptied prompt. */
+  let written = { name: "", body: "" };
   let saveTimer: number | undefined;
   let saveChain: Promise<void> = Promise.resolve();
-  /** Deleted, with Undo still offered: all of them come back together. lost: a draft that could
-   *  not be saved when it was deleted, so Undo opens it again. */
-  let pending: { ids: number[]; lost: Draft | null; timer: number | undefined } | null = null;
+  /** Deleted, with Undo still offered: all of them come back together. lost: drafts that could
+   *  not be saved when they were deleted, so Undo opens them again. */
+  let pending: { ids: number[]; lost: Draft[]; timer: number | undefined } | null = null;
   /** Deleted here: never listed, also while the store is still removing them. */
   const gone = new Set<number>();
   let toastTimer: number | undefined;
@@ -350,12 +351,12 @@ export function mount(el: HTMLElement): void {
 
   /** Another delete within the 5 s joins the first, and Undo brings all of them back. */
   async function remove(id: number | null, lost: Draft | null = null): Promise<void> {
-    pending ??= { ids: [], lost: null, timer: undefined };
+    pending ??= { ids: [], lost: [], timer: undefined };
     if (id !== null && !gone.has(id)) {
       gone.add(id);
       pending.ids.push(id);
     }
-    pending.lost = lost ?? pending.lost;
+    if (lost) pending.lost.push(lost);
     const n = pending.ids.length;
     undoBar.querySelector("span")!.textContent = n > 1 ? `${n} prompts deleted` : "Prompt deleted";
     undoBar.hidden = false;
@@ -370,11 +371,13 @@ export function mount(el: HTMLElement): void {
     const p = pending;
     if (!p) return;
     clearTimeout(p.timer);
-    pending = null;
-    undoBar.hidden = true;
     for (const id of p.ids) gone.delete(id);
+    // One editor: the last unsaved draft opens, any other stays on offer.
+    const lost = p.lost.pop();
+    pending = p.lost.length ? { ids: [], lost: p.lost, timer: undefined } : null;
+    undoBar.hidden = !pending;
     void refresh();
-    if (p.lost) openEditor(p.lost);
+    if (lost) openEditor(lost);
     else search.focus();
   });
 
@@ -392,7 +395,7 @@ export function mount(el: HTMLElement): void {
 
   function openEditor(next: Draft): void {
     draft = next;
-    opened = { name: next.name, body: next.body };
+    written = { name: next.name, body: next.body };
     nameEl.value = next.name;
     bodyEl.value = next.body;
     tagInput.value = "";
@@ -502,11 +505,11 @@ export function mount(el: HTMLElement): void {
     return !d.dirty || isBlank(d);
   }
 
-  /** An emptied prompt is deleted. Its text from before goes back in the store first (autosave may
+  /** An emptied prompt is deleted. Its last written text goes back in the store first (autosave may
    *  have caught it half emptied), so Undo brings that back. */
   async function deleteEmptied(d: Draft): Promise<void> {
-    if (!isBlank(opened)) {
-      const before = { ...d, ...opened };
+    if (!isBlank(written)) {
+      const before = { ...d, ...written };
       await api.save(before).catch((e) => log(`could not restore an emptied prompt: ${e}`));
     }
     await remove(d.id);
@@ -554,19 +557,22 @@ export function mount(el: HTMLElement): void {
     if (d.id !== null) await api.pin(d.id, d.pinned).catch((e) => (status.textContent = `Could not pin: ${e}`));
   }
 
-  nameEl.addEventListener("input", () => {
-    if (draft) draft.name = nameEl.value;
+  function edited(e: Event): void {
+    if (!draft) return;
+    draft.name = nameEl.value;
+    draft.body = bodyEl.value;
+    if (!(e as InputEvent).inputType?.startsWith("delete") && !isBlank(draft)) {
+      written = { name: draft.name, body: draft.body };
+    }
     changed();
-  });
+  }
+  nameEl.addEventListener("input", edited);
   nameEl.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || composing(e)) return;
     e.preventDefault();
     bodyEl.focus();
   });
-  bodyEl.addEventListener("input", () => {
-    if (draft) draft.body = bodyEl.value;
-    changed();
-  });
+  bodyEl.addEventListener("input", edited);
   // isComposing: Enter and commas typed while choosing Chinese characters belong to the keyboard.
   const tagTyped = () => (/[,，、]/.test(tagInput.value) ? commitTag() : renderSuggest());
   tagInput.addEventListener("input", (e) => {
