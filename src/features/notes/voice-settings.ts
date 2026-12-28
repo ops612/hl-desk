@@ -17,7 +17,7 @@ type VoiceStatus = {
   script: "traditional" | "simplified";
 };
 
-const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+const mb = (bytes: number) => Math.floor(bytes / 1_000_000);
 
 function log(level: "info" | "warn" | "error", message: string): void {
   invoke("app_log", { level, message: `voice settings: ${message}` }).catch(() => {});
