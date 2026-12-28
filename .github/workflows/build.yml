@@ -142,6 +142,9 @@ jobs:
           case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::not universal: $archs"; exit 1;; esac
           /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :NSScreenCaptureUsageDescription' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist"
+          codesign -d --entitlements - "$app" 2>/dev/null | grep -q com.apple.security.device.audio-input || { echo "::error::the microphone entitlement is missing"; exit 1; }
+          [ -s "$app/Contents/Resources/silero-vad-v6.2-F32.gguf" ] || { echo "::error::the silence detector is missing"; exit 1; }
           xcrun stapler validate "$app"
           xcrun stapler validate "$dmg"
           spctl -a -vv -t exec "$app"
@@ -181,23 +184,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      # whisper.cpp (voice.rs; whisper-rs-sys passes GGML_* to cmake): not tuned to the runner's
-      # CPU, and AVX + F16C only (MSVC /arch:AVX), so it runs on Ivy Bridge PCs: no AVX2, FMA,
-      # BMI2 or AVX512. MSVC has no F16C switch and ggml only assumes F16C with AVX2, so
-      # __F16C__ comes in through CFLAGS/CXXFLAGS (cc, and so cmake-rs, read them); without it
-      # fp16 weights convert one by one (about 13x slower in CI). voice.rs cpu_supported()
-      # checks the same at run time, and a test checks the build. Changing these needs a new
-      # rust-cache key below, as whisper-rs-sys does not rebuild on env changes. "-D", not
-      # "/D": Git Bash would rewrite a value starting with "/" as a path.
-      GGML_NATIVE: "OFF"
-      GGML_AVX: "ON"
-      GGML_AVX2: "OFF"
-      GGML_FMA: "OFF"
-      GGML_F16C: "ON"
-      GGML_BMI2: "OFF"
-      GGML_AVX512: "OFF"
-      CFLAGS: "-D__F16C__"
-      CXXFLAGS: "-D__F16C__"
       # AI translation (src-tauri/src/ai.rs): the company Claude gateway, baked in at compile time
       # with option_env!. Unset or empty (no secret yet): the app builds and hides the AI panel.
       HL_GATEWAY_URL: ${{ vars.HL_GATEWAY_URL }}
@@ -215,12 +201,22 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          # Bump with the GGML_* flags above. The runner image is in the key because the cached
-          # whisper-rs-sys CMake build keeps the old image's MSVC paths: on a new image (14.52 next
-          # to 14.51, 2026-11-20) it failed with "cl.exe is not a full path to an existing compiler".
-          key: ggml-avx-f16c1-${{ env.ImageVersion }}
+          # The runner image is in the key because a cached CMake build (the voice engine) keeps the
+          # old image's MSVC paths: on a new image it failed with "cl.exe is not a full path to an
+          # existing compiler" (2026-11-20).
+          key: voice-${{ env.ImageVersion }}
 
       - run: npm ci
+
+      # The Visual C++ runtime ships next to the app (build.rs): the voice engine needs it, and a
+      # PC may have none or an old one.
+      - name: Find the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dir = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $dir) { throw "no Visual C++ runtime found" }
+          "HL_VC_REDIST=$($dir.FullName)" >> $env:GITHUB_ENV
 
       - name: Build
         env:
@@ -250,30 +246,42 @@ jobs:
           retention-days: 14
           compression-level: 0
 
-      # The offline voice model for the voice test (voice.rs), from the pinned URL in voice.rs,
+      # The app links to the voice engine's DLLs: without them it does not start.
+      - name: Check the installer's contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          7z l src-tauri/target/release/bundle/nsis/*-setup.exe > list.txt
+          for f in transcribe.dll ggml.dll ggml-base.dll ggml-cpu-x64.dll ggml-cpu-sandybridge.dll ggml-cpu-haswell.dll vcruntime140.dll msvcp140.dll silero-vad-v6.2-F32.gguf; do
+            grep -qi "$f" list.txt || { echo "::error::$f is not in the installer"; exit 1; }
+          done
+
+      # The voice model for the voice test (voice/engine.rs), from the pinned URL in voice.rs,
       # checked against its pinned sha256; cached between runs.
       - name: Cache the voice model
         uses: actions/cache@v4
         with:
-          path: ~/whisper-models
-          key: whisper-ggml-base.en-a03779c8
+          path: ~/voice-models
+          key: voice-model-${{ hashFiles('src-tauri/src/voice.rs') }}
+          restore-keys: voice-model-
 
       - name: Download the voice model
         shell: bash
         run: |
           set -euo pipefail
-          url=$(grep -o 'https://huggingface.co/[^"]*ggml-base.en.bin' src-tauri/src/voice.rs | head -n 1)
-          sha=$(grep -A5 'pub const MODEL: ModelFile' src-tauri/src/voice.rs | grep -oE '[0-9a-f]{64}' | head -n 1)
+          url=$(grep -o 'https://[^"]*gguf' src-tauri/src/voice.rs | head -n 1)
+          sha=$(grep -A5 'const MODEL: ModelFile' src-tauri/src/voice.rs | grep -oE '[0-9a-f]{64}' | head -n 1)
           [ -n "$url" ] && [ -n "$sha" ] || { echo "::error::MODEL_URL or sha256 not found in voice.rs"; exit 1; }
-          mkdir -p ~/whisper-models
-          f=~/whisper-models/ggml-base.en.bin
-          [ -s "$f" ] || curl -fsSL -o "$f" "$url"
+          mkdir -p ~/voice-models
+          f=~/voice-models/$(basename "$url")
+          [ -s "$f" ] || curl -fsSL --retry 5 -o "$f" "$url"
           echo "$sha  $f" | sha256sum -c -
 
-      # Rust unit tests (after the build, so ../dist exists for generate_context!), including a
-      # real whisper run on src-tauri/tests/fixtures/voice-en.wav.
+      # Rust unit tests (after the build, so ../dist exists for generate_context!), including the
+      # real model on the recordings in src-tauri/tests/fixtures.
       - name: Rust unit tests
         shell: bash
         run: |
-          export HL_WHISPER_MODELS="$(cygpath -w "$HOME/whisper-models")"
+          export PATH="$PWD/src-tauri/voice-libs:$PATH"
+          export HL_VOICE_MODELS="$(cygpath -w "$HOME/voice-models")"
           cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture

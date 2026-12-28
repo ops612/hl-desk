@@ -24,10 +24,11 @@ https://mozilla.org/MPL/2.0/.
   `src-tauri/src/translate.rs` (`MODELS`). Training code and model sources:
   https://github.com/mozilla/translations and https://github.com/mozilla/firefox-translations-models
 
-## Offline voice to text (Windows)
+## Voice to text
 
-- **whisper.cpp** (built into the Windows app through the `whisper-rs` crate): MIT License,
-  Copyright (c) 2023-2024 The ggml authors. https://github.com/ggml-org/whisper.cpp
+- **transcribe.cpp** (built into the app through the `transcribe-cpp` crate): MIT License, Copyright
+  (c) the transcribe.cpp authors, https://github.com/handy-computer/transcribe.cpp; with **ggml**,
+  MIT License, Copyright (c) 2023-2026 The ggml authors, https://github.com/ggml-org/ggml.
 
   Permission is hereby granted, free of charge, to any person obtaining a copy of this software
   and associated documentation files (the "Software"), to deal in the Software without
@@ -40,10 +41,16 @@ https://mozilla.org/MPL/2.0/.
   AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-- **Speech model** (downloaded on first use, not bundled): `ggml-base.en.bin`, OpenAI Whisper
-  base.en weights converted to ggml, MIT License, Copyright (c) 2022 OpenAI. Served unmodified
-  from https://huggingface.co/ggerganov/whisper.cpp at a pinned commit; URL, size and sha256 in
+- **Handy** (https://github.com/cjpais/Handy), MIT License (text as above), Copyright (c) CJ Pais:
+  the rules for when to convert Chinese text follow its code (`src-tauri/src/voice/text.rs`).
+- **Speech model** (downloaded on first use, not bundled): Qwen3-ASR 0.6B by the Qwen team, Alibaba
+  Cloud, Apache License 2.0, converted to GGUF by the Handy project
+  (https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf). Unmodified; URL, size and sha256 in
   `src-tauri/src/voice.rs` (`MODEL_URL`, `MODEL`).
+- **Silero VAD** (bundled, `silero-vad-v6.2-F32.gguf`): MIT License (text as above), Copyright (c)
+  2020-present Silero Team, https://github.com/snakers4/silero-vad.
+- **ferrous-opencc** with the OpenCC tables (Traditional and Simplified Chinese): Apache License 2.0,
+  https://github.com/BYVoid/OpenCC.
 - **cpal** (microphone input): Apache License 2.0, https://github.com/RustAudio/cpal
 
 ## Sign PDF
