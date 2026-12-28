@@ -318,3 +318,5 @@ label.setting { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* Settings > Voice to text: the two pickers line up. */
+.voice-more .select { width: 160px; }

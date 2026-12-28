@@ -102,8 +102,8 @@
       <div class="sheet-body">
         <div class="update-bar" data-update-bar role="status" hidden></div>
         <section id="settings-capture"></section>
-        <!-- Offline voice to text, Windows only (src/features/notes/voice-settings.ts). -->
-        <section id="settings-voice" hidden></section>
+        <!-- Voice to text: speak to type (src/features/notes/voice-settings.ts). -->
+        <section id="settings-voice"></section>
         <!-- AI translation (online), only when built with the company gateway (src/translate/ai-settings.ts). -->
         <section id="settings-translate" hidden></section>
         <h3 class="sheet-section" data-icon="sliders">General</h3>
@@ -125,7 +125,7 @@
         </div>
         <p class="setting-error" id="settings-error" role="alert" hidden></p>
         <h3 class="sheet-section" data-icon="keyboard">Shortcuts<span class="sc-hint">Click a shortcut to change it</span></h3>
-        <!-- The three global shortcuts, changeable (src/shortcuts/settings.ts); the in-window keys under them. -->
+        <!-- The global shortcuts, changeable (src/shortcuts/settings.ts); the in-window keys under them. -->
         <div id="shortcut-keys"></div>
         <dl class="shortcuts" id="shortcuts"></dl>
         <div class="sc-foot"><button class="link-btn" id="shortcuts-reset" type="button" hidden>Reset all to defaults</button></div>
