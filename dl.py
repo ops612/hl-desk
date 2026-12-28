@@ -58,14 +58,10 @@ def press(title):
         time.sleep(0.3)
     else: print(dump()); raise SystemExit("no " + title)
     e = found[0]; print("press", title, e.element_info.control_type)
-    def state():
-        try: return e.iface_toggle.CurrentToggleState
-        except Exception: return None
-    before = state()
-    try: e.iface_toggle.Toggle() if before is not None else e.iface_invoke.Invoke()
-    except Exception as x: print("   ", x)
-    time.sleep(0.5); print("    state", before, "->", state())
-    if not main_window(): print("    hidden, opened again"); keys(0x11, 0x10, 0x20); time.sleep(1.5)
+    try: e.iface_scroll_item.ScrollIntoView(); time.sleep(0.4)
+    except Exception: pass
+    r = e.rectangle(); u.SetCursorPos((r.left + r.right) // 2, (r.top + r.bottom) // 2); time.sleep(0.1); u.mouse_event(2, 0, 0, 0, 0); u.mouse_event(4, 0, 0, 0, 0); time.sleep(0.7)
+    if not main_window(): print("hidden, opened again"); keys(0x11, 0x10, 0x20); time.sleep(1.5)
 def st():
     names = [(t, n) for t, n in dump()]
     texts = [n for t, n in names if n]
@@ -76,7 +72,7 @@ def st():
         try: v = int(float(pb[0].iface_range_value.CurrentValue))
         except Exception: v = pb[0].legacy_properties().get("Value")
     return {"hint": hint, "bar": v, "err": next((n for n in texts if n.startswith("Download failed")), None), "retry": any(t == "Button" and n == "Retry" for t, n in names)}
-press("Keep HL Desk open"); press("Settings"); time.sleep(1); print(st())
+press("Keep HL Desk open"); press("Settings"); time.sleep(1); print(st()); shot("d0-settings")
 press("Speak to type")
 def until(pc):
     seen = []
