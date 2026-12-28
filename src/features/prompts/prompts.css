@@ -1,0 +1,70 @@
+/* Prompts only. Tokens and shared classes (.row, .field, .footer ...) come from src/styles.css. */
+.pr-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pr-editor-view:not([hidden]) { animation: pr-from-right var(--dur) var(--ease); }
+.pr-list-view:not([hidden]) { animation: pr-from-left var(--dur) var(--ease); }
+@keyframes pr-from-right { from { opacity: 0; transform: translateX(8px); } }
+@keyframes pr-from-left { from { opacity: 0; transform: translateX(-8px); } }
+
+/* Tag filters under the search (more than one can be on), and the suggestions in the editor. */
+.pr-chips, .pr-suggest { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
+.pr-chips { max-height: 124px; overflow-y: auto; padding: 0 var(--inset) 8px; }
+.pr-chip {
+  max-width: 180px; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); color: var(--muted); font-size: 11px; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+.pr-chip:hover { color: var(--ink); }
+.pr-chip[aria-pressed="true"] {
+  border-color: var(--indigo-tint); background: var(--indigo-tint); color: var(--indigo); font-weight: 500;
+}
+.pr-more { border-color: transparent; color: var(--indigo); }
+
+/* Rows: title and buttons, one line of the text, the tags. */
+.row.pr-row { display: flex; flex-direction: column; gap: 2px; }
+.pr-line { display: flex; align-items: center; gap: 8px; min-width: 0; height: 24px; }
+.pr-title { flex: 1; min-width: 0; font-weight: 500; }
+.pr-title, .pr-preview { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pr-preview { color: var(--muted); }
+.pr-actions { display: flex; flex: none; gap: 2px; }
+.icon-btn.pr-icon { width: 24px; height: 24px; border-radius: 6px; }
+.pr-icon:hover { background: var(--surface); }
+.pr-icon.pr-del:hover { color: var(--red); }
+/* Buttons show on the row under the pointer or chosen with the arrow keys; a pinned prompt always
+   shows its pin, in the same place. */
+.pr-row:not(:hover):not([aria-selected="true"]) .pr-icon:not([aria-pressed="true"]) { display: none; }
+.pr-row-pin[aria-pressed="true"], .pr-pin[aria-pressed="true"] { color: var(--indigo); }
+.pr-pin[aria-pressed="true"] { background: var(--indigo-tint); }
+.pr-row-pin[aria-pressed="true"] path, .pr-pin[aria-pressed="true"] path { fill: currentColor; }
+.pr-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.pr-tag {
+  display: inline-flex; align-items: center; max-width: 100%; padding: 0 6px; border: 1px solid var(--border);
+  border-radius: 4px; background: var(--bg); color: var(--muted); font-size: 11px; line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.pr-row[aria-selected="true"] .pr-tag { background: var(--surface); }
+.pr-count { font-variant-numeric: tabular-nums; }
+
+/* Editor: name, text (takes the room), tags. */
+.pr-editor-view .toolbar { padding-bottom: 8px; }
+.pr-status { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pr-form { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 var(--inset) var(--inset); }
+.pr-form .pr-name { flex: none; font-weight: 500; }
+.pr-form .pr-body { flex: 1; min-height: 80px; line-height: 1.5; }
+.field.pr-tagbox {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px; height: auto; min-height: 30px;
+  max-height: 84px; overflow-y: auto; padding: 4px 6px; cursor: text;
+}
+.pr-tagbox:focus-within { border-color: var(--indigo); box-shadow: 0 0 0 3px var(--indigo-tint); }
+.pr-tagbox .pr-tag { padding-right: 0; line-height: 20px; color: var(--ink); }
+.pr-tag-x {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+  border: 0; background: none; color: var(--muted); cursor: pointer;
+}
+.pr-tag-x svg { width: 11px; height: 11px; }
+.pr-tag-x:hover { color: var(--red); }
+.pr-tag-input { flex: 1; min-width: 90px; height: 20px; padding: 0 4px; border: 0; background: none; outline: none; font-size: 12px; }
+.pr-tag-input::placeholder { color: var(--muted); }
+/* One line of suggestions: the most used first, the rest come up while typing. */
+.pr-suggest { height: 24px; overflow: hidden; }

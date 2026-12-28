@@ -1,6 +1,6 @@
 # HL Desk
 
-A small menu-bar (macOS) / tray (Windows) app with three tabs: Clipboard, Screenshot and Notes.
+A small menu-bar (macOS) / tray (Windows) app with four tabs: Clipboard, Screenshot, Notes and Prompts.
 Click the icon or press Cmd+Shift+Space (Ctrl+Shift+Space on Windows) to open it.
 "HL Desk" is a placeholder name. All data stays on the computer. The plan is in `docs/plan.md`.
 
@@ -52,6 +52,7 @@ Each feature lives in its own files and touches nothing else:
 | Clipboard | `src/features/clipboard/` | `src-tauri/src/clipboard.rs` |
 | Screenshot | `src/features/screenshot/` | `src-tauri/src/screenshot.rs` |
 | Notes | `src/features/notes/` | `src-tauri/src/notes.rs` |
+| Prompts | `src/features/prompts/` | `src-tauri/src/prompts.rs` |
 | Sign PDF | `sign.html`, `src/sign/` (pdf.js shows pages, pdf-lib draws the items in) | `src-tauri/src/sign.rs` |
 | Voice to text | `speak.html`, `src/speak/` (the bar), `src/features/notes/voice-settings.ts` | `src-tauri/src/voice.rs`, `src-tauri/src/voice/` |
 | Translate (copy twice) | `translate.html`, `src/translate/`, `public/translate/` (Bergamot engine, MPL-2.0, see `THIRD_PARTY_NOTICES.md`) | `src-tauri/src/translate.rs` |
