@@ -42,7 +42,8 @@ https://mozilla.org/MPL/2.0/.
   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 - **Handy** (https://github.com/cjpais/Handy), MIT License (text as above), Copyright (c) CJ Pais:
-  the rules for when to convert Chinese text follow its code (`src-tauri/src/voice/text.rs`).
+  the rules for when to convert Chinese text and the macOS link settings follow its code
+  (`src-tauri/src/voice/text.rs`, `src-tauri/build.rs`).
 - **Speech model** (downloaded on first use, not bundled): Qwen3-ASR 0.6B by the Qwen team, Alibaba
   Cloud, Apache License 2.0, converted to GGUF by the Handy project
   (https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf). Unmodified; URL, size and sha256 in

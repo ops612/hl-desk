@@ -2,14 +2,31 @@ use std::{
     collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 fn main() {
     // Before tauri_build: it copies the bundle's resources, voice-libs among them.
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        stage_voice_libs();
+    match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("windows") => stage_voice_libs(),
+        Ok("macos") => link_macos(),
+        _ => {}
     }
     tauri_build::build()
+}
+
+/// macOS, both as Handy does (github.com/cjpais/Handy, MIT):
+/// - cpal links two CoreAudio functions that only macOS 14.2 and later have; a weak link lets the
+///   app start on older ones.
+/// - The voice engine asks for newer Metal features with `@available`. Built for an older macOS than
+///   the SDK's, that calls clang's own runtime, which rustc does not link.
+fn link_macos() {
+    println!("cargo:rustc-link-arg=-Wl,-weak_framework,CoreAudio");
+    let output = Command::new("clang").arg("--print-resource-dir").output().expect("run clang");
+    let dir = PathBuf::from(String::from_utf8(output.stdout).expect("clang's folder").trim()).join("lib/darwin");
+    assert!(dir.join("libclang_rt.osx.a").exists(), "libclang_rt.osx.a is not in {}", dir.display());
+    println!("cargo:rustc-link-search=native={}", dir.display());
+    println!("cargo:rustc-link-lib=static=clang_rt.osx");
 }
 
 /// Windows: puts the voice engine's DLLs (transcribe, ggml and one ggml-cpu-* per processor

@@ -140,6 +140,10 @@ jobs:
           bin="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
           archs=$(lipo -archs "$bin"); echo "archs: $archs"
           case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::not universal: $archs"; exit 1;; esac
+          # Strong, it would stop the app from starting before macOS 14.2 (build.rs).
+          for a in arm64 x86_64; do
+            otool -arch $a -l "$bin" | grep -B2 -A6 LC_LOAD_WEAK_DYLIB | grep -q CoreAudio.framework || { echo "::error::CoreAudio is not weakly linked ($a)"; exit 1; }
+          done
           /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :NSScreenCaptureUsageDescription' "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist"
