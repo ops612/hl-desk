@@ -1,0 +1,37 @@
+name: release-check
+on: { push: { branches: [spike/release-check] } }
+permissions: { contents: read, actions: read }
+env: { GH_TOKEN: "${{ github.token }}", BUILD: "52256677025", MODEL: "https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/e4e16599b900eb0cb36e524514756bb92eb092b7/Qwen3-ASR-0.6B-Q4_K_M.gguf" }
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers; for i in $(seq 1 50); do gh run download $BUILD -R ${{ github.repository }} -n HL-Desk-macos-universal -D rel && break; rm -rf rel; sleep 10; done
+          hdiutil attach rel/*.dmg -nobrowse -mountpoint /tmp/m; cp -R "/tmp/m/HL Desk.app" /Applications/; open "/Applications/HL Desk.app" --args --hidden; sleep 12
+          pgrep -fl "HL Desk.app" || { echo "::error::the app is not running"; exit 1; }
+          cat "$HOME/Library/Application Support/com.hobbyland.hldesk/hl-desk.log" | tail -15
+          pkill -f "HL Desk.app"; sleep 1
+          curl -sfL --retry 5 -o m.gguf "$MODEL"; b=$(ls "/Applications/HL Desk.app/Contents/MacOS/"* | head -1); "$b" --voice-test "$PWD/m.gguf" "$PWD/voice-yue.wav"; cat "$TMPDIR/hl-desk-voice-test.txt"; grep -q 永夜 "$TMPDIR/hl-desk-voice-test.txt"
+  windows-update:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - shell: pwsh
+        run: |
+          foreach ($i in 1..50) { gh run download $env:BUILD -R ${{ github.repository }} -n HL-Desk-windows -D rel; if ($LASTEXITCODE -eq 0) { break }; Remove-Item rel -Recurse -ErrorAction SilentlyContinue; Start-Sleep 10 }
+          gh release download v0.1.19 -R ops612/hl-desk-releases -p HL-Desk-setup.exe
+          Start-Process .\HL-Desk-setup.exe -ArgumentList "/S" -Wait
+          $d = "$env:LOCALAPPDATA\HL Desk"; $exe = "$d\hl-desk.exe"; "before: " + (Get-Item $exe).VersionInfo.ProductVersion
+          Start-Process $exe -ArgumentList "--hidden"; Start-Sleep 8; if (-not (Get-Process hl-desk -EA SilentlyContinue)) { throw "0.1.19 is not running" }
+          # As the updater starts it: passive, start again afterwards.
+          Start-Process (Get-Item rel\*-setup.exe).FullName -ArgumentList "/P", "/R", "/UPDATE"
+          foreach ($i in 1..40) { Start-Sleep 2; if ((Get-Item $exe -EA SilentlyContinue).VersionInfo.ProductVersion -eq "0.1.20" -and (Get-Process hl-desk -EA SilentlyContinue)) { break } }
+          Start-Sleep 10; "after: " + (Get-Item $exe).VersionInfo.ProductVersion
+          $p = Get-Process hl-desk -EA SilentlyContinue; if (-not $p) { throw "not running after the update" }; "running, started $($p.StartTime)"
+          if (-not (Test-Path "$d\ggml-cpu-ivybridge.dll")) { throw "engine files missing" }
+          Get-Content "$env:APPDATA\com.hobbyland.hldesk\hl-desk.log" -Tail 12
+          if ((Get-Item $exe).VersionInfo.ProductVersion -ne "0.1.20") { throw "still old" }
