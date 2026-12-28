@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicIsize, AtomicU64, Ordering},
         Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::Serialize;
@@ -30,6 +30,8 @@ const STOP_NOTE_EVENT: &str = "voice://stop-note";
 const MARGIN: f64 = 48.0;
 const SHORT: Duration = Duration::from_millis(3500);
 const LONG: Duration = Duration::from_secs(8);
+/// Stopped sooner than this after it started: a double press, not words.
+const TOO_SHORT: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
@@ -41,6 +43,8 @@ enum Phase {
 }
 
 static PHASE: Mutex<Phase> = Mutex::new(Phase::Idle);
+/// When listening started.
+static SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// What the bar shows.
 #[derive(Clone, Serialize)]
@@ -155,6 +159,7 @@ fn begin(app: &AppHandle) {
         }
         return;
     }
+    *lock(&SINCE) = Some(Instant::now());
     if !step(Phase::Opening, Phase::Listening) {
         super::cancel();
         return;
@@ -184,6 +189,15 @@ fn begin(app: &AppHandle) {
 
 /// The phase is Writing already.
 fn finish(app: &AppHandle) {
+    let since = *lock(&SINCE);
+    if since.is_some_and(|t| t.elapsed() < TOO_SHORT) {
+        super::cancel();
+        applog::info("speak: stopped at once, nothing kept");
+        step(Phase::Writing, Phase::Idle);
+        sync_escape(app);
+        show(app, Show::Hidden);
+        return;
+    }
     let target = target(app);
     sync_escape(app);
     show(app, Show::Writing);
