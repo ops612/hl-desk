@@ -1,7 +1,7 @@
 name: prompts-check
 on: { push: { branches: [spike/prompts-check] } }
 permissions: { contents: read, actions: read }
-env: { GH_TOKEN: "${{ github.token }}", BUILD: "52294291680", REF: "feature/prompts", NEW: "0.1.22" }
+env: { GH_TOKEN: "${{ github.token }}", BUILD: "52306032500", REF: "feature/prompts", NEW: "0.1.22" }
 jobs:
   windows:
     runs-on: windows-latest
