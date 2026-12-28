@@ -974,6 +974,15 @@ fn card_visible(window: &WebviewWindow) -> bool {
     }
 }
 
+/// A text HL Desk itself is about to put on the clipboard (clipboard.rs): clicking the same row
+/// twice is not a double copy. Windows only: on macOS the clipboard watcher never passes our own
+/// copies on.
+pub(crate) fn ignore_own_copy(text: Option<&str>) {
+    if cfg!(windows) {
+        *lock(&OWN) = text.map(|t| Seen { hash: hash(t), at_ms: now_ms() });
+    }
+}
+
 /// Copy: put the translation on the clipboard. The double-copy detector ignores it.
 #[tauri::command]
 fn translate_copy(app: AppHandle, text: String) -> Result<(), String> {

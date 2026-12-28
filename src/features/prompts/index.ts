@@ -42,6 +42,10 @@ const BACK_ICON =
 const TRASH_ICON =
   '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M6.5 4V2.5h3V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5"/></svg>';
 
+/** A key that belongs to an input method (choosing Chinese characters). Safari ends the composition
+ *  before the Enter that ends it arrives, so there only the key code (229) tells. */
+const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
+
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ""): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   e.className = cls;
@@ -97,8 +101,10 @@ export function mount(el: HTMLElement): void {
   const status = $(".pr-status");
   const pinBtn = $<HTMLButtonElement>(".pr-pin");
 
-  /** Every stored prompt, without one waiting for its delete. */
+  /** Every stored prompt, without the deleted ones. */
   let prompts: Prompt[] = [];
+  /** Why the prompts could not be read ("" when they were). */
+  let loadError = "";
   /** What the list shows now. */
   let shown: Prompt[] = [];
   let selected = 0;
@@ -107,9 +113,15 @@ export function mount(el: HTMLElement): void {
   /** All tag filters are shown, not only the first two lines. */
   let moreTags = false;
   let draft: Draft | null = null;
+  /** The open prompt's name and text when it was opened. */
+  let opened = { name: "", body: "" };
   let saveTimer: number | undefined;
   let saveChain: Promise<void> = Promise.resolve();
-  let pending: { id: number; timer: number } | null = null;
+  /** Deleted, with Undo still offered: all of them come back together. lost: a draft that could
+   *  not be saved when it was deleted, so Undo opens it again. */
+  let pending: { ids: number[]; lost: Draft | null; timer: number | undefined } | null = null;
+  /** Deleted here: never listed, also while the store is still removing them. */
+  const gone = new Set<number>();
   let toastTimer: number | undefined;
 
   function log(message: string): void {
@@ -128,11 +140,11 @@ export function mount(el: HTMLElement): void {
   async function refresh(): Promise<void> {
     try {
       const all = await api.list();
-      prompts = all.filter((p) => p.id !== pending?.id);
+      prompts = all.filter((p) => !gone.has(p.id));
+      loadError = "";
     } catch (e) {
       log(`could not load: ${e}`);
-      rowsEl.replaceChildren(emptyState("Could not load your prompts", String(e)));
-      return;
+      loadError = String(e);
     }
     // A tag no prompt has any more cannot stay a filter.
     const tags = allTags(prompts);
@@ -223,6 +235,10 @@ export function mount(el: HTMLElement): void {
   }
 
   function renderRows(): void {
+    if (loadError) {
+      rowsEl.replaceChildren(emptyState("Could not load your prompts", loadError));
+      return;
+    }
     if (!shown.length) {
       rowsEl.replaceChildren(
         prompts.length
@@ -309,32 +325,57 @@ export function mount(el: HTMLElement): void {
     clearTimeout(p.timer);
     pending = null;
     undoBar.hidden = true;
-    await api.remove(p.id).catch((e) => log(`could not delete: ${e}`));
+    for (const id of p.ids) await drop(id);
   }
 
-  const undoTimer = () => window.setTimeout(() => void commitPending(), UNDO_MS);
+  /** Removes a prompt from the store; one that could not be removed is listed again. */
+  async function drop(id: number): Promise<void> {
+    gone.add(id);
+    try {
+      await api.remove(id);
+    } catch (e) {
+      log(`could not delete: ${e}`);
+      gone.delete(id);
+      showToast(`Could not delete: ${e}`, ERROR_MS);
+      await refresh();
+    }
+  }
 
-  async function remove(id: number): Promise<void> {
-    await commitPending();
-    pending = { id, timer: undoTimer() };
+  /** Starts the 5 s again. While the editor is open the bar cannot be seen, so the time waits. */
+  function holdUndo(run: boolean): void {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.timer = run && !draft ? window.setTimeout(() => void commitPending(), UNDO_MS) : undefined;
+  }
+
+  /** Another delete within the 5 s joins the first, and Undo brings all of them back. */
+  async function remove(id: number | null, lost: Draft | null = null): Promise<void> {
+    pending ??= { ids: [], lost: null, timer: undefined };
+    if (id !== null && !gone.has(id)) {
+      gone.add(id);
+      pending.ids.push(id);
+    }
+    pending.lost = lost ?? pending.lost;
+    const n = pending.ids.length;
+    undoBar.querySelector("span")!.textContent = n > 1 ? `${n} prompts deleted` : "Prompt deleted";
     undoBar.hidden = false;
+    holdUndo(true);
     await refresh();
   }
 
   // The bar stays while the pointer is on it, so a slow click on Undo still lands.
-  undoBar.addEventListener("pointerenter", () => clearTimeout(pending?.timer));
-  undoBar.addEventListener("pointerleave", () => {
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    pending.timer = undoTimer();
-  });
+  undoBar.addEventListener("pointerenter", () => holdUndo(false));
+  undoBar.addEventListener("pointerleave", () => holdUndo(true));
   undoBar.querySelector("button")!.addEventListener("click", () => {
-    if (!pending) return;
-    clearTimeout(pending.timer);
+    const p = pending;
+    if (!p) return;
+    clearTimeout(p.timer);
     pending = null;
     undoBar.hidden = true;
+    for (const id of p.ids) gone.delete(id);
     void refresh();
-    search.focus();
+    if (p.lost) openEditor(p.lost);
+    else search.focus();
   });
 
   // ---- Editor ----
@@ -345,11 +386,13 @@ export function mount(el: HTMLElement): void {
     // main.ts focuses [data-autofocus] when the Prompts tab is shown again.
     search.toggleAttribute("data-autofocus", !editor);
     bodyEl.toggleAttribute("data-autofocus", editor);
+    holdUndo(true);
     status.textContent = "";
   }
 
   function openEditor(next: Draft): void {
     draft = next;
+    opened = { name: next.name, body: next.body };
     nameEl.value = next.name;
     bodyEl.value = next.body;
     tagInput.value = "";
@@ -435,13 +478,14 @@ export function mount(el: HTMLElement): void {
     saveTimer = window.setTimeout(() => void save(), AUTOSAVE_MS);
   }
 
-  /** Queues a save of the draft; saves run one at a time, in order. False: it could not be saved. */
+  /** Queues a save of the draft; saves run one at a time, in order. False: it could not be saved.
+   *  An emptied prompt is not stored: closing the editor deletes it (deleteEmptied). */
   async function save(): Promise<boolean> {
     clearTimeout(saveTimer);
     const d = draft;
     if (!d) return true;
     saveChain = saveChain.then(async () => {
-      if (!d.dirty || (d.id === null && isBlank(d))) return;
+      if (!d.dirty || isBlank(d)) return;
       d.dirty = false;
       try {
         const isNew = d.id === null;
@@ -455,7 +499,17 @@ export function mount(el: HTMLElement): void {
       }
     });
     await saveChain;
-    return !d.dirty || (d.id === null && isBlank(d));
+    return !d.dirty || isBlank(d);
+  }
+
+  /** An emptied prompt is deleted. Its text from before goes back in the store first (autosave may
+   *  have caught it half emptied), so Undo brings that back. */
+  async function deleteEmptied(d: Draft): Promise<void> {
+    if (!isBlank(opened)) {
+      const before = { ...d, ...opened };
+      await api.save(before).catch((e) => log(`could not restore an emptied prompt: ${e}`));
+    }
+    await remove(d.id);
   }
 
   /** Saves and goes back to the list. When it cannot be saved the editor stays, with its text. */
@@ -464,10 +518,9 @@ export function mount(el: HTMLElement): void {
     const d = draft;
     if (!d || !(await save()) || draft !== d) return;
     draft = null;
-    // An emptied prompt is removed, as an emptied note is.
-    if (d.id !== null && isBlank(d)) await api.remove(d.id).catch((e) => log(`could not delete: ${e}`));
     showView(false);
-    await refresh();
+    if (d.id !== null && isBlank(d)) await deleteEmptied(d);
+    else await refresh();
     const at = shown.findIndex((p) => p.id === d.id);
     if (at < 0 && d.id !== null && !isBlank(d)) {
       // The search or filter hides what was just saved: show the whole list, so it is seen.
@@ -481,14 +534,13 @@ export function mount(el: HTMLElement): void {
   async function deleteDraft(): Promise<void> {
     const d = draft;
     if (!d) return;
-    await save();
+    const saved = await save();
+    if (draft !== d) return;
     draft = null;
     showView(false);
-    if (d.id === null) await refresh();
-    else if (isBlank(d)) {
-      await api.remove(d.id).catch((e) => log(`could not delete: ${e}`));
-      await refresh();
-    } else await remove(d.id);
+    if (d.id === null && saved) await refresh();
+    else if (d.id !== null && isBlank(d)) await deleteEmptied(d);
+    else await remove(d.id, saved ? null : d);
     search.focus();
   }
 
@@ -507,7 +559,7 @@ export function mount(el: HTMLElement): void {
     changed();
   });
   nameEl.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || e.isComposing) return;
+    if (e.key !== "Enter" || composing(e)) return;
     e.preventDefault();
     bodyEl.focus();
   });
@@ -516,13 +568,14 @@ export function mount(el: HTMLElement): void {
     changed();
   });
   // isComposing: Enter and commas typed while choosing Chinese characters belong to the keyboard.
+  const tagTyped = () => (/[,，、]/.test(tagInput.value) ? commitTag() : renderSuggest());
   tagInput.addEventListener("input", (e) => {
-    if (!(e as InputEvent).isComposing && /[,，、]/.test(tagInput.value)) commitTag();
-    else renderSuggest();
+    if ((e as InputEvent).isComposing) renderSuggest();
+    else tagTyped();
   });
-  tagInput.addEventListener("compositionend", renderSuggest);
+  tagInput.addEventListener("compositionend", tagTyped);
   tagInput.addEventListener("keydown", (e) => {
-    if (e.isComposing) return;
+    if (composing(e)) return;
     if (e.key === "Enter" && tagInput.value.trim()) {
       e.preventDefault();
       e.stopPropagation();
@@ -555,7 +608,7 @@ export function mount(el: HTMLElement): void {
 
   // Capture phase: main.ts also listens on the document, and its Esc hides the window.
   document.addEventListener("keydown", (e) => {
-    if (el.hidden || e.isComposing || document.querySelector(".sheet:not([hidden]), .welcome:not([hidden])")) return;
+    if (el.hidden || composing(e) || document.querySelector(".sheet:not([hidden]), .welcome:not([hidden])")) return;
     const cmd = (isMac ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey;
     const key = e.key.toLowerCase();
     const run = (f: () => unknown) => {
@@ -576,13 +629,17 @@ export function mount(el: HTMLElement): void {
         resetList();
         render();
       });
-    } else if (!item) return;
+    } else if (cmd && (key === "p" || key === "e") && !item) e.preventDefault(); // not the browser's Print
+    else if (!item) return;
     else if (e.key === "ArrowDown") run(() => select(selected + 1));
     else if (e.key === "ArrowUp") run(() => select(selected - 1));
-    else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) run(() => copy(item));
+    else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) run(() => (e.repeat ? undefined : copy(item)));
     else if (cmd && key === "p") run(() => togglePin(item));
     else if (cmd && key === "e") run(() => openEditor({ ...item, dirty: false }));
-    else if ((e.key === "Delete" || (cmd && e.key === "Backspace")) && !search.value) run(() => remove(item.id));
+    else if ((e.key === "Delete" || (cmd && e.key === "Backspace")) && !search.value) {
+      // A held key deletes one, not the whole list.
+      run(() => (e.repeat ? undefined : remove(item.id)));
+    }
   }, true);
 
   // Window shown again: a fresh list, as in Clipboard. Pinned open or in the editor it stays as it
@@ -590,10 +647,7 @@ export function mount(el: HTMLElement): void {
   void getCurrentWindow().onFocusChanged(({ payload: focused }) => {
     if (!focused) {
       // The pointer may have been on the undo bar, which stops its timer.
-      if (pending) {
-        clearTimeout(pending.timer);
-        pending.timer = undoTimer();
-      }
+      holdUndo(true);
       return;
     }
     if (draft || document.body.dataset.pinned === "true") return;

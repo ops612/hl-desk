@@ -362,7 +362,8 @@ for (const tab of tabs) {
 
 // Bubble phase, so a feature can handle Esc first (clear its search) and call preventDefault().
 document.addEventListener("keydown", (e) => {
-  if (e.defaultPrevented) return;
+  // isComposing or 229: the key belongs to an input method (Esc there closes its list of characters).
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
   const cmd = isMac ? e.metaKey : e.ctrlKey;
   if (cmd && !e.shiftKey && !e.altKey && ["1", "2", "3", "4"].includes(e.key)) {
     e.preventDefault();
