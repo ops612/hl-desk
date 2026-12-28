@@ -1,6 +1,5 @@
 import json, os, subprocess, sys, threading, time, urllib.request, winsound
 src = open("e2e.py", encoding="utf-8").read(); exec(src[:src.index("exe = next(")])
-import websocket
 exe = next(p for p in glob.glob(os.environ["LOCALAPPDATA"] + "/HL Desk/*.exe") if "uninst" not in p.lower())
 # A proxy in the app's way: about 14 MB/s, and it can cut the line.
 import socket
@@ -11,7 +10,7 @@ def pump(x, y, slow):
             d = x.recv(65536)
             if not d: break
             y.sendall(d)
-            if slow: time.sleep(len(d) / 14e6)
+            if slow: time.sleep(len(d) / 9e6)
     except OSError: pass
     for k in (x, y):
         try: k.close()
@@ -33,26 +32,33 @@ def net(on):
     ON[0] = on
     if not on:
         for k in SOCKS:
-            try: k.shutdown(2); k.close()
+            try: k.close()
             except OSError: pass
         SOCKS.clear()
+import atexit, traceback
+atexit.register(lambda: (open("out/app.log", "w", encoding="utf-8").write(log()), ImageGrab.grab().save("out/last.png")))
 subprocess.Popen([exe], env={**os.environ, "HTTPS_PROXY": "http://127.0.0.1:8899", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9222 --remote-allow-origins=*"})
 check("app starts", wait("started", 20)); time.sleep(4)
-def page(part):
-    for _ in range(30):
-        for t in json.load(urllib.request.urlopen("http://127.0.0.1:9222/json")):
-            if t["type"] == "page" and part(t["url"]): return websocket.create_connection(t["webSocketDebuggerUrl"])
-        time.sleep(0.5)
-main = page(lambda x: "speak" not in x and "toast" not in x and "translat" not in x); n = 0
-def js(code):
-    global n; n += 1; main.send(json.dumps({"id": n, "method": "Runtime.evaluate", "params": {"expression": code, "awaitPromise": True, "returnByValue": True}}))
-    while True:
-        r = json.loads(main.recv())
-        if r.get("id") == n: return r["result"]["result"].get("value")
-S = "(()=>{const e=document.getElementById('settings-voice');return JSON.stringify({hint:e.querySelector('.voice-hint').textContent,bar:e.querySelector('.voice-progress').hidden?null:+e.querySelector('.voice-progress').getAttribute('aria-valuenow'),err:e.querySelector('.voice-error').hidden?null:e.querySelector('.voice-error').textContent,retry:!e.querySelector('.voice-retry').hidden})})()"
-st = lambda: json.loads(js(S))
-js("document.querySelector('[aria-label=\"Settings\"]').click()"); time.sleep(1); print(st())
-js("document.querySelector('.voice-switch').click(); document.getElementById('settings-voice').scrollIntoView()")
+from pywinauto import Desktop
+win = Desktop(backend="uia").window(title="HL Desk", found_index=0)
+def el(**k): return win.child_window(**k)
+def dump(): return [(e.element_info.control_type, e.window_text()[:70]) for e in win.descendants()]
+def press(**k):
+    w = el(**k).wait("exists", 15).wrapper_object() if hasattr(el(**k).wait("exists", 15), "wrapper_object") else el(**k).wrapper_object()
+    try: w.invoke()
+    except Exception: w.toggle()
+def st():
+    names = [(t, n) for t, n in dump()]
+    texts = [n for t, n in names if n]
+    hint = next((n for n in texts if n.startswith(("Downloading:", "Almost ready", "Downloaded.", "Your words go"))), "")
+    pb = [e for e in win.descendants(control_type="ProgressBar")]
+    v = None
+    if pb:
+        try: v = int(float(pb[0].iface_range_value.CurrentValue))
+        except Exception: v = pb[0].legacy_properties().get("Value")
+    return {"hint": hint, "bar": v, "err": next((n for n in texts if n.startswith("Download failed")), None), "retry": any(t == "Button" and n == "Retry" for t, n in names)}
+time.sleep(3); press(title="Keep HL Desk open", control_type="Button"); press(title="Settings", control_type="Button"); time.sleep(1); print(st())
+press(title="Speak to type", found_index=0, control_type="CheckBox") if win.descendants(control_type="CheckBox", title="Speak to type") else press(title="Speak to type", control_type="Button", found_index=0)
 def until(pc):
     seen = []
     for _ in range(300):
@@ -62,7 +68,7 @@ def until(pc):
     return s, seen
 s, seen = until(12); shot("d1-settings"); print(s, sorted({x for x in seen if x is not None})); check("bar moves in Settings", (s["bar"] or 0) >= 12 and "of 589 MB" in s["hint"])
 net(False); time.sleep(4); s = st(); print(s); shot("d2-cut"); check("line cut: error and Retry in Settings", s["retry"] and s["err"]); check("line cut: said on screen", bar() is not None)
-net(True); time.sleep(10); at = len(log()); js("document.querySelector('.voice-retry').click()"); time.sleep(2.5); s = st(); print(s); check("Retry goes on where it stopped", "resuming" in log()[at:] and (s["bar"] or 0) >= 10)
+net(True); time.sleep(10); at = len(log()); press(title="Retry", control_type="Button"); time.sleep(2.5); s = st(); print(s); check("Retry goes on where it stopped", "resuming" in log()[at:] and (s["bar"] or 0) >= 10)
 np = notepad(); front(np); at = len(log()); keys(*SPEAK); time.sleep(1.2); b = shot("d3-early"); p1 = log()[at:]
 print(p1[-300:]); check("keys too early: the bar shows", b is not None and "not ready" in p1); check("notepad keeps the keyboard", u.GetForegroundWindow() == np)
 check("downloaded", wait("voice: model downloaded", 240)); time.sleep(1.2); b = shot("d4-ready"); check("ready notice on screen", b is not None); check("notice leaves the keyboard alone", u.GetForegroundWindow() == np)

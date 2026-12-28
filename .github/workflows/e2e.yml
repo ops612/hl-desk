@@ -20,7 +20,7 @@ jobs:
           New-Item -Force HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged | Out-Null
           Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone Value Allow
           Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged Value Allow
-          pip install -q pillow websocket-client; python dl.py
+          pip install -q pillow pywinauto; python dl.py
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: e2e, path: out }
