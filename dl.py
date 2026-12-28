@@ -58,8 +58,14 @@ def press(title):
         time.sleep(0.3)
     else: print(dump()); raise SystemExit("no " + title)
     e = found[0]; print("press", title, e.element_info.control_type)
-    try: e.iface_toggle.Toggle()
-    except Exception: e.iface_invoke.Invoke()
+    def state():
+        try: return e.iface_toggle.CurrentToggleState
+        except Exception: return None
+    before = state()
+    try: e.iface_toggle.Toggle() if before is not None else e.iface_invoke.Invoke()
+    except Exception as x: print("   ", x)
+    time.sleep(0.5); print("    state", before, "->", state())
+    if not main_window(): print("    hidden, opened again"); keys(0x11, 0x10, 0x20); time.sleep(1.5)
 def st():
     names = [(t, n) for t, n in dump()]
     texts = [n for t, n in names if n]
