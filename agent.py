@@ -80,6 +80,7 @@ def attempt(k):
             ("\n".join(f"{i+1}. {w['title']}" for i, w in enumerate(wins)) or "none") + f"\n\nCURRENT WINDOW: {now['title'] if now else 'none'}\n{view}\n\nNext action?"
         t = time.time()
         try: a = ask(prompt)
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.BadRequestError) as e: raise SystemExit(f"refused: {e}")
         except Exception as e: log.append(f"{step}. model error {e}"); print(log[-1], flush=True); continue
         think, act, n, text = time.time() - t, a["action"], a["number"], a["text"]
         r = {}
@@ -112,6 +113,8 @@ def attempt(k):
     res = dict(model=MODEL + " " + SETUP, usd=round(spent, 4), task=TASK, attempt=k, passed=ok, claimed_done=claimed, steps=len(log), minutes=round((time.time() - t0) / 60, 1), files=files, log=log)
     print("RESULT", json.dumps({x: res[x] for x in ("model", "task", "attempt", "passed", "claimed_done", "steps", "minutes", "usd")}), json.dumps(files, ensure_ascii=False), flush=True)
     open(f"{OUT}/run{k}.json", "w", encoding="utf-8").write(json.dumps(res, ensure_ascii=False, indent=1))
+r = client.messages.create(model=MODEL, max_tokens=2000, messages=[{"role": "user", "content": "Translate to English, only the translation: 今天下午三點開會"}])
+print("ACCESS OK:", next(x.text for x in r.content if x.type == "text"), flush=True)
 srv = subprocess.Popen([E, "serve"], stdout=subprocess.DEVNULL); time.sleep(4)
 try:
     for k in (1, 2, 3, 4): attempt(k)
