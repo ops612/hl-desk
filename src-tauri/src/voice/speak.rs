@@ -72,7 +72,9 @@ fn press(phase: Phase) -> Option<Phase> {
     match phase {
         Phase::Idle => Some(Phase::Opening),
         Phase::Listening => Some(Phase::Writing),
-        Phase::Opening | Phase::Writing => None,
+        // A double press: no words yet, so it only closes. Else the microphone would stay on.
+        Phase::Opening => Some(Phase::Idle),
+        Phase::Writing => None,
     }
 }
 
@@ -91,7 +93,8 @@ pub(crate) fn toggle(app: &AppHandle) {
     let next = {
         let mut phase = lock(&PHASE);
         let next = press(*phase);
-        if let Some(next) = next {
+        // cancel() leaves Opening itself, to know what to stop.
+        if let Some(next) = next.filter(|n| *n != Phase::Idle) {
             *phase = next;
         }
         next
@@ -100,6 +103,7 @@ pub(crate) fn toggle(app: &AppHandle) {
     match next {
         Some(Phase::Opening) => drop(std::thread::spawn(move || begin(&app))),
         Some(Phase::Writing) => drop(std::thread::spawn(move || finish(&app))),
+        Some(Phase::Idle) => drop(std::thread::spawn(move || cancel(&app))),
         _ => applog::info("speak: busy, shortcut ignored"),
     }
 }
@@ -236,11 +240,12 @@ fn is_bar(app: &AppHandle, window: isize) -> bool {
     app.get_webview_window(LABEL).and_then(|w| w.hwnd().ok()).is_some_and(|h| h.0 as isize == window)
 }
 
-/// macOS: any click on the bar makes HL Desk the app in front. Its own Notes window counts as
-/// ours too, but then it was in front at the start as well.
+/// macOS: any click on the bar makes HL Desk the app in front. With the main window focused the
+/// person is in HL Desk itself, for example in a note.
 #[cfg(target_os = "macos")]
-fn is_bar(_app: &AppHandle, front: isize) -> bool {
-    front == std::process::id() as isize
+fn is_bar(app: &AppHandle, front: isize) -> bool {
+    let in_main = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+    front == std::process::id() as isize && !in_main
 }
 
 /// What was in front when the shortcut was pressed.
@@ -550,7 +555,7 @@ mod tests {
     #[test]
     fn the_shortcut_starts_then_finishes() {
         assert_eq!(press(Phase::Idle), Some(Phase::Opening));
-        assert_eq!(press(Phase::Opening), None, "a second press while the microphone opens");
+        assert_eq!(press(Phase::Opening), Some(Phase::Idle), "a double press while the microphone opens closes it");
         assert_eq!(press(Phase::Listening), Some(Phase::Writing));
         assert_eq!(press(Phase::Writing), None, "a press while writing down");
     }

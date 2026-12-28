@@ -179,7 +179,7 @@ async fn voice_set_enabled(app: AppHandle, on: bool) -> Result<Option<String>, S
     if !on {
         speak::cancel(&app);
     }
-    Ok(crate::shortcuts::set_speak(&app, wants_keys(&app)).err())
+    Ok(crate::shortcuts::update_speak(&app).err())
 }
 
 #[tauri::command]
@@ -211,7 +211,7 @@ async fn voice_download(app: AppHandle, on_progress: Channel<Progress>) -> Resul
     if DOWNLOADING.swap(true, Ordering::SeqCst) {
         return Err("The voice model is already downloading.".into());
     }
-    let _ = crate::shortcuts::set_speak(&app, wants_keys(&app));
+    let _ = crate::shortcuts::update_speak(&app);
     applog::info(&format!("voice: downloading {} ({} bytes) from {MODEL_URL}", MODEL.name, MODEL.size));
     let result = async {
         let target = model_path(&app)?;
@@ -226,7 +226,7 @@ async fn voice_download(app: AppHandle, on_progress: Channel<Progress>) -> Resul
     }
     .await;
     DOWNLOADING.store(false, Ordering::SeqCst);
-    let keys = crate::shortcuts::set_speak(&app, wants_keys(&app)).err();
+    let keys = crate::shortcuts::update_speak(&app).err();
     match result {
         Ok(()) => {
             applog::info("voice: model downloaded");

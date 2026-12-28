@@ -89,7 +89,7 @@ fn bring_back(app: isize) {
 
 /// Types into `app` while it stays in front. An error may leave part of the text typed.
 pub fn type_text(app: isize, text: &str) -> Result<(), String> {
-    if front() == std::process::id() as isize {
+    if front() == std::process::id() as isize && app != front() {
         bring_back(app);
     }
     // The shortcut's own keys may still be down.

@@ -181,10 +181,12 @@ fn unregister(app: &AppHandle, id: &str, shortcut: Shortcut) {
 /// Voice to text can or cannot be used now: takes or releases the "Speak to type" keys. An error
 /// is the line for Settings. Any thread but the main one: the work is done there, as every other
 /// change of the shortcuts is, so two of them cannot wait for each other.
-pub fn set_speak(app: &AppHandle, on: bool) -> Result<(), String> {
+pub fn update_speak(app: &AppHandle) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
+        // Asked here, so the last change always wins.
+        let on = crate::voice::wants_keys(&handle);
         let _ = tx.send(set_speak_now(&handle, on));
     })
     .map_err(|e| e.to_string())?;
@@ -199,7 +201,14 @@ fn set_speak_now(app: &AppHandle, on: bool) -> Result<(), String> {
         unregister(app, "speak", entry.shortcut);
         return Ok(());
     }
-    if state.paused || SPEAK_HELD.load(Ordering::SeqCst) {
+    take_speak(app, &state)
+}
+
+/// Registers the "Speak to type" keys if they are wanted, not held yet and free. Also called after
+/// every other change of the shortcuts, which may have freed them.
+fn take_speak(app: &AppHandle, state: &State) -> Result<(), String> {
+    let Some(entry) = state.current.get("speak") else { return Ok(()) };
+    if state.paused || !SPEAK_ON.load(Ordering::SeqCst) || SPEAK_HELD.load(Ordering::SeqCst) {
         return Ok(());
     }
     if let Some(other) = clash("speak", &entry.shortcut, &state.current) {
@@ -256,11 +265,13 @@ fn resume(app: &AppHandle, state: &mut State) {
         return;
     }
     state.paused = false;
-    for (id, entry) in &state.current {
+    // Speak to type last: it gives way when another shortcut has the same keys.
+    for (id, entry) in state.current.iter().filter(|(id, _)| **id != "speak") {
         if let Err(e) = register(app, *id, entry.shortcut) {
             applog::warn(&format!("shortcuts: could not register {id} {} again: {e}", entry.combo));
         }
     }
+    let _ = take_speak(app, state);
 }
 
 fn combos(state: &State) -> BTreeMap<&'static str, String> {
@@ -349,6 +360,7 @@ fn shortcuts_set(app: AppHandle, id: String, combo: String) -> Result<SetResult,
     }
     applog::info(&format!("shortcuts: {id} is now {combo}"));
     state.current.insert(id, Entry { combo, shortcut: new });
+    let _ = take_speak(&app, &state);
     changed(&app, &state);
     Ok(SetResult { combos: combos(&state), refusals: vec![] })
 }
@@ -401,6 +413,7 @@ fn shortcuts_reset(app: AppHandle) -> SetResult {
             }
         }
     }
+    let _ = take_speak(&app, &state);
     changed(&app, &state);
     SetResult { combos: combos(&state), refusals }
 }

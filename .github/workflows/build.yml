@@ -247,16 +247,6 @@ jobs:
           [ -s "${exes[0]}.sig" ] || { echo "::error::updater signature missing: ${exes[0]}.sig (is TAURI_SIGNING_PRIVATE_KEY set?)"; exit 1; }
           ls -l src-tauri/target/release/bundle/nsis/
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HL-Desk-windows
-          path: |
-            src-tauri/target/release/bundle/nsis/*-setup.exe
-            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
-
       # The voice model for the voice test (voice/engine.rs), from the pinned URL in voice.rs,
       # checked against its pinned sha256; cached between runs.
       - name: Cache the voice model
@@ -293,11 +283,34 @@ jobs:
           $model = (Get-Item "$HOME/voice-models/*.gguf").FullName
           $wav = (Get-Item src-tauri/tests/fixtures/voice-yue.wav).FullName
           $env:PATH = "$env:SystemRoot\System32"
-          $p = Start-Process $exe -ArgumentList "--voice-test", "`"$model`"", "`"$wav`"" -PassThru -Wait
-          if ($p.ExitCode -ne 0) { throw "the installed app ended with $($p.ExitCode)" }
-          $out = Get-Content (Join-Path $env:TEMP "hl-desk-voice-test.txt") -Encoding UTF8 -Raw
-          Write-Host $out
-          if ($out -notmatch [regex]::Escape([string][char]0x6C38 + [char]0x591C)) { throw "the installed app did not write down the test sentence" }
+          # Once as installed, once with only the engine versions a 2012 processor can run.
+          foreach ($round in "as installed", "2012 processor") {
+            if ($round -ne "as installed") {
+              Get-ChildItem $dir -Filter "ggml-cpu-*.dll" | Where-Object Name -notmatch "ivybridge" | Remove-Item
+            }
+            $txt = Join-Path $env:TEMP "hl-desk-voice-test.txt"
+            Remove-Item $txt -ErrorAction SilentlyContinue
+            $p = Start-Process $exe -ArgumentList "--voice-test", "`"$model`"", "`"$wav`"" -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "${round}: the installed app ended with $($p.ExitCode)" }
+            $out = Get-Content $txt -Encoding UTF8 -Raw
+            Write-Host "${round}: $out"
+            if ($out -notmatch [regex]::Escape([string][char]0x6C38 + [char]0x591C)) { throw "${round}: the test sentence was not written down" }
+          }
+          $p = Start-Process $exe -ArgumentList "--hidden" -PassThru
+          Start-Sleep 12
+          if ($p.HasExited) { throw "the installed app closed by itself with $($p.ExitCode)" }
+          Stop-Process $p -Force
+
+      # Only after the installed app has run.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HL-Desk-windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
       # Rust unit tests (after the build, so ../dist exists for generate_context!), including the
       # real model on the recordings in src-tauri/tests/fixtures.
