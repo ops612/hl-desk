@@ -40,13 +40,26 @@ atexit.register(lambda: (open("out/app.log", "w", encoding="utf-8").write(log())
 subprocess.Popen([exe], env={**os.environ, "HTTPS_PROXY": "http://127.0.0.1:8899", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9222 --remote-allow-origins=*"})
 check("app starts", wait("started", 20)); time.sleep(4)
 from pywinauto import Desktop
-win = Desktop(backend="uia").window(title="HL Desk", found_index=0)
-def el(**k): return win.child_window(**k)
+def main_window():
+    found = []
+    @C.WINFUNCTYPE(C.c_bool, W.HWND, W.LPARAM)
+    def cb(h, _):
+        r = W.RECT(); u.GetWindowRect(h, C.byref(r)); t = C.create_unicode_buffer(64); u.GetWindowTextW(h, t, 64)
+        if u.IsWindowVisible(h) and t.value == "HL Desk" and r.bottom - r.top > 300: found.append(h)
+        return True
+    u.EnumWindows(cb, 0); return found[0] if found else None
+if not main_window(): keys(0x11, 0x10, 0x20); time.sleep(2)
+win = Desktop(backend="uia").window(handle=main_window()).wrapper_object()
 def dump(): return [(e.element_info.control_type, e.window_text()[:70]) for e in win.descendants()]
-def press(**k):
-    w = el(**k).wait("exists", 15).wrapper_object() if hasattr(el(**k).wait("exists", 15), "wrapper_object") else el(**k).wrapper_object()
-    try: w.invoke()
-    except Exception: w.toggle()
+def press(title):
+    for _ in range(30):
+        found = [e for e in win.descendants() if e.window_text() == title and e.element_info.control_type in ("Button", "CheckBox")]
+        if found: break
+        time.sleep(0.3)
+    else: print(dump()); raise SystemExit("no " + title)
+    e = found[0]; print("press", title, e.element_info.control_type)
+    try: e.iface_toggle.Toggle()
+    except Exception: e.iface_invoke.Invoke()
 def st():
     names = [(t, n) for t, n in dump()]
     texts = [n for t, n in names if n]
@@ -57,8 +70,8 @@ def st():
         try: v = int(float(pb[0].iface_range_value.CurrentValue))
         except Exception: v = pb[0].legacy_properties().get("Value")
     return {"hint": hint, "bar": v, "err": next((n for n in texts if n.startswith("Download failed")), None), "retry": any(t == "Button" and n == "Retry" for t, n in names)}
-time.sleep(3); press(title="Keep HL Desk open", control_type="Button"); press(title="Settings", control_type="Button"); time.sleep(1); print(st())
-press(title="Speak to type", found_index=0, control_type="CheckBox") if win.descendants(control_type="CheckBox", title="Speak to type") else press(title="Speak to type", control_type="Button", found_index=0)
+press("Keep HL Desk open"); press("Settings"); time.sleep(1); print(st())
+press("Speak to type")
 def until(pc):
     seen = []
     for _ in range(300):
@@ -68,7 +81,7 @@ def until(pc):
     return s, seen
 s, seen = until(12); shot("d1-settings"); print(s, sorted({x for x in seen if x is not None})); check("bar moves in Settings", (s["bar"] or 0) >= 12 and "of 589 MB" in s["hint"])
 net(False); time.sleep(4); s = st(); print(s); shot("d2-cut"); check("line cut: error and Retry in Settings", s["retry"] and s["err"]); check("line cut: said on screen", bar() is not None)
-net(True); time.sleep(10); at = len(log()); press(title="Retry", control_type="Button"); time.sleep(2.5); s = st(); print(s); check("Retry goes on where it stopped", "resuming" in log()[at:] and (s["bar"] or 0) >= 10)
+net(True); time.sleep(10); at = len(log()); press("Retry"); time.sleep(2.5); s = st(); print(s); check("Retry goes on where it stopped", "resuming" in log()[at:] and (s["bar"] or 0) >= 10)
 np = notepad(); front(np); at = len(log()); keys(*SPEAK); time.sleep(1.2); b = shot("d3-early"); p1 = log()[at:]
 print(p1[-300:]); check("keys too early: the bar shows", b is not None and "not ready" in p1); check("notepad keeps the keyboard", u.GetForegroundWindow() == np)
 check("downloaded", wait("voice: model downloaded", 240)); time.sleep(1.2); b = shot("d4-ready"); check("ready notice on screen", b is not None); check("notice leaves the keyboard alone", u.GetForegroundWindow() == np)
