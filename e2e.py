@@ -7,9 +7,8 @@ u.FindWindowExW.argtypes = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]; u.SendMessage
 DATA = os.path.join(os.environ["APPDATA"], "com.hobbyland.hldesk")
 res = []
 def log():
-    out = ""
-    for f in glob.glob(DATA + "/**/*.log", recursive=True) + glob.glob(os.environ["LOCALAPPDATA"] + "/com.hobbyland.hldesk/**/*.log", recursive=True): out += open(f, encoding="utf-8", errors="replace").read()
-    return out
+    try: return open(DATA + "/hl-desk.log", encoding="utf-8", errors="replace").read()
+    except OSError: return ""
 def wait(text, secs=40, after=0):
     end = time.time() + secs
     while time.time() < end:
@@ -25,7 +24,9 @@ def text(h):
     e = edit(h); n = u.SendMessageW(e, 0x0E, 0, None); b = C.create_unicode_buffer(n + 1); u.SendMessageW(e, 0x0D, n + 1, b); return b.value
 def clear(h): u.SendMessageW(edit(h), 0x0C, 0, C.c_wchar_p(""))
 def front(h):
-    u.keybd_event(0x12, 0, 0, 0); u.SetForegroundWindow(h); u.keybd_event(0x12, 0, 2, 0); time.sleep(0.6); return u.GetForegroundWindow() == h
+    # No Alt tap when it is in front already: that opens its menu, which swallows the next letter.
+    if u.GetForegroundWindow() != h: u.keybd_event(0x12, 0, 0, 0); u.SetForegroundWindow(h); u.keybd_event(0x12, 0, 2, 0); keys(0x1B); time.sleep(0.6)
+    return u.GetForegroundWindow() == h
 def notepad():
     subprocess.Popen(["notepad.exe"]); time.sleep(3); return u.FindWindowExW(None, None, "Notepad", None)
 def bar():
@@ -54,6 +55,9 @@ check("bar shows, notepad keeps the keyboard", shot("1-listening") and u.GetFore
 winsound.PlaySound("voice-yue.wav", winsound.SND_FILENAME); time.sleep(0.4); keys(*SPEAK); time.sleep(0.7); shot("2-writing")
 check("typed", wait("speak: typed", 60, at)); time.sleep(0.5); got = text(np); shot("3-typed")
 check("Cantonese right in Notepad", got == YUE, got); check("clipboard untouched", clip() == "keep me", clip()); time.sleep(0.5); check("bar gone", bar() is None)
+# 1b the same three times more: nothing may get lost
+for k in range(3):
+    clear(np); at = len(log()); listen(at); time.sleep(0.8); winsound.PlaySound("voice-yue.wav", winsound.SND_FILENAME); time.sleep(0.3); keys(*SPEAK); wait("speak: typed", 60, at); time.sleep(0.4); check(f"Cantonese again {k+1}", text(np) == YUE, text(np))
 # 2 English, by clicking Done
 clear(np); front(np); at = len(log()); listen(at); time.sleep(1.2); winsound.PlaySound("voice-en.wav", winsound.SND_FILENAME); time.sleep(0.4)
 b = bar(); u.SetCursorPos(b[3] - 62, (b[2] + b[4]) // 2); u.mouse_event(2, 0, 0, 0, 0); u.mouse_event(4, 0, 0, 0, 0); time.sleep(0.3); check("Done leaves notepad in front", u.GetForegroundWindow() == np)
@@ -62,7 +66,7 @@ check("typed after Done", wait("speak: typed", 60, at)); time.sleep(0.5); got = 
 clear(np); front(np); at = len(log()); listen(at); time.sleep(1); winsound.PlaySound("voice-en.wav", winsound.SND_FILENAME); keys(0x1B); check("Esc cancels", wait("speak: cancelled", 5, at)); time.sleep(1.5); check("nothing typed, bar gone", text(np) == "" and bar() is None, text(np))
 u.RegisterHotKey.argtypes = [W.HWND, C.c_int, W.UINT, W.UINT]; ok = u.RegisterHotKey(None, 77, 0, 0x1B); u.UnregisterHotKey(None, 77); check("Esc is free again", ok)
 # 4 silence
-at = len(log()); listen(at); time.sleep(4.5); shot("4-silent"); keys(*SPEAK); check("silence noticed", wait("no speech", 30, at) or wait("No sound", 2, at)); time.sleep(1); shot("5-nowords"); check("nothing typed for silence", text(np) == "", text(np)); time.sleep(8)
+at = len(log()); listen(at); time.sleep(4.5); shot("4-silent"); keys(*SPEAK); check("silence noticed", any(wait(t, 6, at) for t in ("no speech", "No sound"))); time.sleep(1); shot("5-nowords"); check("nothing typed for silence", text(np) == "", text(np)); time.sleep(8)
 # 5 another window comes to the front while it writes: copied, not typed there
 front(np); at = len(log()); listen(at); time.sleep(1); winsound.PlaySound("voice-yue.wav", winsound.SND_FILENAME); keys(*SPEAK); time.sleep(0.3)
 other = subprocess.Popen(["win32calc.exe"]); time.sleep(0.5); c = None
