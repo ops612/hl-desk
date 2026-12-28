@@ -15,8 +15,11 @@ let ws, id = 0; const waiting = new Map();
 const send = (method, params = {}) => new Promise((o, b) => { waiting.set(++id, { o, b }); ws.send(JSON.stringify({ id, method, params })); });
 const js = async (e) => { const r = await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(e + ': ' + JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
 async function start() {
+  // Test machine only: the port to drive the page. A browser process left from the last run would keep its old settings.
+  ps("Stop-Process -Name msedgewebview2 -Force -ErrorAction SilentlyContinue; foreach ($r in 'HKLM','HKCU') { $k = $r + ':\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; New-Item -Force $k | Out-Null; Set-ItemProperty $k -Name 'hl-desk.exe' -Value '--remote-debugging-port=9333' }; Start-Sleep 1");
   spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9333' }, detached: true, stdio: 'ignore' }).unref();
   let t; for (let i = 0; i < 60 && !t; i++) { await sleep(500); try { t = (await (await fetch('http://127.0.0.1:9333/json/list')).json()).find((p) => /localhost\/?(index\.html)?$/.test(p.url)); } catch {} }
+  if (!t) console.log(ps("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object CommandLine"));
   if (!t) throw new Error('no page: ' + await (await fetch('http://127.0.0.1:9333/json/list')).text());
   ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((o) => (ws.onopen = o));
   ws.onmessage = (e) => { const m = JSON.parse(e.data); const w = waiting.get(m.id); if (w) { waiting.delete(m.id); m.error ? w.b(new Error(m.error.message)) : w.o(m.result); } };
