@@ -5,6 +5,7 @@ mod compress;
 mod db;
 mod notes;
 mod ocr;
+mod prompts;
 mod screenshot;
 mod settings;
 mod shortcuts;
@@ -198,6 +199,7 @@ pub fn run() {
     let clipboard_commands = clipboard::commands();
     let screenshot_commands = screenshot::commands();
     let notes_commands = notes::commands();
+    let prompts_commands = prompts::commands();
     let ocr_commands = ocr::commands();
     let settings_commands = settings::commands();
     let shortcuts_commands = shortcuts::commands();
@@ -251,6 +253,8 @@ pub fn run() {
                 screenshot_commands(invoke)
             } else if command.starts_with("notes_") {
                 notes_commands(invoke)
+            } else if command.starts_with("prompts_") {
+                prompts_commands(invoke)
             } else if command.starts_with("ocr_") {
                 ocr_commands(invoke)
             } else if command.starts_with("settings_") {
@@ -330,6 +334,7 @@ pub fn run() {
             clipboard::init(handle);
             screenshot::init(handle);
             notes::init(handle);
+            prompts::init(handle);
             translate::init(handle);
 
             // First run: open at login is turned on and the window opens with the welcome card.

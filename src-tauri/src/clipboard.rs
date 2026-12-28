@@ -1289,10 +1289,21 @@ fn clipboard_copy(app: AppHandle, state: State<'_, Clipboard>, id: i64) -> Resul
     result.map(|_| ())
 }
 
+/// Puts a text on the clipboard without recording it in the history (prompts.rs).
+pub(crate) fn copy_own_text(app: &AppHandle, text: &str) -> Result<(), String> {
+    let state = app.state::<Clipboard>();
+    // Held during the write, as in clipboard_copy.
+    let mut own = state.own_change.lock().unwrap();
+    *own = copy_text(app, &state, text)?;
+    Ok(())
+}
+
 fn copy_text(app: &AppHandle, state: &Clipboard, text: &str) -> Result<Option<i64>, String> {
     *state.skip_hash.lock().unwrap() = Some(hash(text));
+    crate::translate::ignore_own_copy(Some(text));
     if let Err(e) = app.clipboard().write_text(text.to_string()) {
         *state.skip_hash.lock().unwrap() = None;
+        crate::translate::ignore_own_copy(None);
         return Err(e.to_string());
     }
     Ok(change_count())

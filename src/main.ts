@@ -8,6 +8,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as clipboard from "./features/clipboard";
 import * as notes from "./features/notes";
 import { mountVoiceSettings } from "./features/notes/voice-settings";
+import * as prompts from "./features/prompts";
 import * as screenshot from "./features/screenshot";
 import { mountPermission } from "./features/screenshot/permission";
 import { mountCaptureSettings } from "./features/screenshot/settings";
@@ -19,8 +20,8 @@ import { fillIcons } from "./icons";
 import { openReleaseNotes, startUpdater } from "./updater";
 
 // Each feature owns its folder and exports mount(el). A tab mounts its feature the first time it is shown.
-const features: Record<string, { mount(el: HTMLElement): void }> = { clipboard, screenshot, notes };
-const order = ["clipboard", "screenshot", "notes"];
+const features: Record<string, { mount(el: HTMLElement): void }> = { clipboard, screenshot, notes, prompts };
+const order = ["clipboard", "screenshot", "notes", "prompts"];
 const mounted = new Set<string>();
 const TAB_KEY = "hl-desk.tab";
 const PIN_KEY = "hl-desk.pinned";
@@ -85,10 +86,11 @@ pinBtn.addEventListener("click", () => setPinned(pinBtn.getAttribute("aria-press
 // ---- Settings sheet ----
 // Open, capture and Translate window are changeable (src/shortcuts/settings.ts, above this list).
 const shortcuts: [string, string][] = [
-  ["Clipboard, Screenshot, Notes", `${mod}1, ${mod}2, ${mod}3`],
+  ["Clipboard, Screenshot, Notes, Prompts", `${mod}1 to ${mod}4`],
   ["Editor: number, pen, arrow, circle, crop, undo", `N, P, A, O, C, ${mod}Z`],
-  ["Pin a clipboard item", `${mod}P`],
-  ["New note", `${mod}N`],
+  ["Pin a clipboard item or a prompt", `${mod}P`],
+  ["New note or prompt", `${mod}N`],
+  ["Edit a prompt", `${mod}E`],
   ["Dictate into a note (stop: Esc)", `${mod}${isMac ? "⇧" : "Shift+"}D`],
   ["Move in a list, open", "↑ ↓, Enter"],
   ["Close", "Esc"],
@@ -179,6 +181,7 @@ const captureKeys: string[] = [];
 const translatorKeys: string[] = [];
 const speakKeys: string[] = [];
 const dictateKeys = [cmdKey, shiftKey, "D"];
+const ICON_PROMPT = svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>');
 const ICON_KEYBOARD = svg('<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M10 14h4"/>');
 // [title, hint, keys, icon, new?]
 type GuideRow = [string, string, string[], string, boolean?];
@@ -192,11 +195,16 @@ const welcomeItems: GuideRow[] = [
   ["Translate", "Select text, copy twice. Screenshots: Translate button", copyTwice, ICON_TRANSLATE],
   ["Translate window", "Type or paste, then copy the English", translatorKeys, ICON_TRANSLATE],
   ["Speak to type", "Turn on in Settings, click in any app, press and speak", speakKeys, ICON_MIC],
+  ["Prompts", "Save the ones you reuse, click one to copy it", [cmdKey, "4"], ICON_PROMPT],
   ["Sign a PDF", "Header pen button: click your signature, then the page", [], ICON_SIGN],
 ];
 // "New in HL Desk" (What's new on the Updated line): rows per version. A later release adds an
 // entry; a version without one shows the newest entry.
 const whatsNew: Record<string, GuideRow[]> = {
+  "0.1.22": [
+    ["Save your prompts", "The new Prompts tab. Click a prompt to copy it", [cmdKey, "4"], ICON_PROMPT, true],
+    ["Tags and pins", "Add tags, click a tag to filter, pin the ones you use most", [], ICON_PROMPT, true],
+  ],
   "0.1.21": [
     ["Speak to type", "Turn on in Settings, click in any app, press and speak", speakKeys, ICON_MIC, true],
     ["See the download", "A progress bar in Settings, and a notice when voice is ready", [], ICON_IMAGE, true],
@@ -354,9 +362,10 @@ for (const tab of tabs) {
 
 // Bubble phase, so a feature can handle Esc first (clear its search) and call preventDefault().
 document.addEventListener("keydown", (e) => {
-  if (e.defaultPrevented) return;
+  // isComposing or 229: the key belongs to an input method (Esc there closes its list of characters).
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
   const cmd = isMac ? e.metaKey : e.ctrlKey;
-  if (cmd && !e.shiftKey && !e.altKey && ["1", "2", "3"].includes(e.key)) {
+  if (cmd && !e.shiftKey && !e.altKey && ["1", "2", "3", "4"].includes(e.key)) {
     e.preventDefault();
     show(order[Number(e.key) - 1]);
   } else if (e.key === "Escape") {
