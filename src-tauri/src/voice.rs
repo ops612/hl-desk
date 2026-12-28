@@ -213,6 +213,11 @@ async fn voice_download(app: AppHandle, on_progress: Channel<Progress>) -> Resul
     if DOWNLOADING.swap(true, Ordering::SeqCst) {
         return Err("The voice model is already downloading.".into());
     }
+    // What an earlier try left, so an early press shows the right amount from the start.
+    let part = model_path(&app).ok().and_then(|p| std::fs::metadata(p.with_file_name(format!("{}.part", MODEL.name))).ok());
+    DOWNLOADED.store(part.map_or(0, |m| m.len()), Ordering::SeqCst);
+    // Takes away "The voice download stopped" if it is still on screen.
+    speak::cancel(&app);
     let _ = crate::shortcuts::update_speak(&app);
     applog::info(&format!("voice: downloading {} ({} bytes) from {MODEL_URL}", MODEL.name, MODEL.size));
     let result = async {

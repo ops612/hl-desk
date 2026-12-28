@@ -346,7 +346,16 @@ pub(super) fn download_ended(app: &AppHandle, ok: bool, free: bool) {
         (true, true, Some(combo)) => Show::Ready { combo },
         (true, ..) => line("Voice is ready. Choose its keys in Settings, under Shortcuts."),
     };
-    flash(app, what, NOTICE);
+    let n = {
+        // Never over a recording that just started: the bar and its Done belong to that.
+        let phase = lock(&PHASE);
+        if matches!(*phase, Phase::Listening | Phase::Writing) {
+            return;
+        }
+        set_view(what)
+    };
+    publish(app);
+    hide_later(app, n, NOTICE);
 }
 
 fn message(app: &AppHandle, text: String, button: Option<&'static str>, time: Duration) {
@@ -356,12 +365,22 @@ fn message(app: &AppHandle, text: String, button: Option<&'static str>, time: Du
 /// Shows a view for `time`, unless something newer is shown meanwhile.
 fn flash(app: &AppHandle, what: Show, time: Duration) {
     let n = show(app, what);
+    hide_later(app, n, time);
+}
+
+fn hide_later(app: &AppHandle, n: u64, time: Duration) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(time);
-        if lock(&VIEW).n == n {
-            show(&app, Show::Hidden);
+        {
+            // One lock for the check and the change, so a view shown right now is not wiped.
+            let mut view = lock(&VIEW);
+            if view.n != n {
+                return;
+            }
+            *view = View { n: N.fetch_add(1, Ordering::SeqCst) + 1, show: Show::Hidden };
         }
+        publish(&app);
     });
 }
 

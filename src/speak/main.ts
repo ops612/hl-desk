@@ -108,8 +108,9 @@ void listen<{ done: number; total: number }>("voice://download", (e) => {
 window.setInterval(() => view.kind === "listening" && draw(), 250);
 
 void (async () => {
-  // Measured once the font is in, or the bar would be the wrong width.
-  await document.fonts.ready;
+  // Measured once the font is in, or the bar would be the wrong width. Asked for by name: on a
+  // page without text yet nothing has requested it.
+  await Promise.all(["400", "500"].map((w) => document.fonts.load(`${w} 13px "IBM Plex Sans"`)));
   await listen<View>("speak://view", (e) => set(e.payload));
   set(await invoke<View>("voice_speak_view"));
 })().catch((e) => log(`start: ${e}`));
