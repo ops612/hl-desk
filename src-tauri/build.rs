@@ -45,6 +45,13 @@ fn stage_voice_libs() {
     let engine = from.iter().map(|dir| copy_dlls(dir, &dest, |_| true)).sum::<usize>();
     assert!(engine > 3, "the voice engine's DLLs were not found in {from:?}");
 
+    // The version for processors with AVX and F16C but no AVX2, which the crate leaves out on
+    // Windows (scripts/ivybridge.py, run in CI). Without it they get the much slower sandybridge.
+    println!("cargo:rerun-if-env-changed=HL_VOICE_EXTRA");
+    if let Some(dir) = env::var_os("HL_VOICE_EXTRA") {
+        assert_eq!(copy_dlls(Path::new(&dir), &dest, |name| name.starts_with("ggml-cpu-")), 1, "HL_VOICE_EXTRA");
+    }
+
     println!("cargo:rerun-if-env-changed=HL_VC_REDIST");
     if let Some(dir) = env::var_os("HL_VC_REDIST") {
         let runtime = |name: &str| name.starts_with("msvcp140") || name.starts_with("vcruntime140") || name.starts_with("vcomp140");

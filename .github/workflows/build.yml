@@ -222,6 +222,13 @@ jobs:
           if (-not $dir) { throw "no Visual C++ runtime found" }
           "HL_VC_REDIST=$($dir.FullName)" >> $env:GITHUB_ENV
 
+      # The voice engine for Ivy Bridge processors, from the same crate version as the app's.
+      - name: Build the engine version the crate leaves out
+        shell: bash
+        run: |
+          python scripts/ivybridge.py "$(cygpath -w "$RUNNER_TEMP/ivy")"
+          echo "HL_VOICE_EXTRA=$(cygpath -w "$RUNNER_TEMP/ivy/out")" >> "$GITHUB_ENV"
+
       - name: Build
         env:
           # Signs the installer for the updater (-setup.exe -> .sig); public key in tauri.conf.json.
@@ -280,7 +287,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP "installed"
           Start-Process $setup -ArgumentList "/S", "/D=$dir" -Wait
           Get-ChildItem $dir | Format-Table Name, Length
-          $need = "transcribe.dll","ggml.dll","ggml-base.dll","ggml-cpu-x64.dll","ggml-cpu-sandybridge.dll","ggml-cpu-haswell.dll","vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","silero-vad-v6.2-F32.gguf"
+          $need = "transcribe.dll","ggml.dll","ggml-base.dll","ggml-cpu-x64.dll","ggml-cpu-sandybridge.dll","ggml-cpu-ivybridge.dll","ggml-cpu-haswell.dll","vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","silero-vad-v6.2-F32.gguf"
           foreach ($f in $need) { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f is not next to the installed app" } }
           $exe = (Get-ChildItem $dir -Filter *.exe | Where-Object Name -notmatch "uninstall").FullName
           $model = (Get-Item "$HOME/voice-models/*.gguf").FullName

@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, SessionOptions, VadOptions};
+use transcribe_cpp::{Backend, KvType, Model, ModelOptions, RunOptions, SessionOptions, VadOptions};
 
 use crate::applog;
 
@@ -169,8 +169,11 @@ pub fn transcribe(path: &Path, vad: &Path, pcm: &[f32], language: Option<&str>) 
     let model = model(&mut slot, path)?;
     let threads = thread_count();
     let t = Instant::now();
+    // Windows runs on the processor: full precision there saves converting back and forth, which
+    // took a third of the time on an i7-3630QM. macOS keeps the engine's choice for Metal.
+    let kv_type = if cfg!(windows) { KvType::F32 } else { KvType::Auto };
     let mut session = model
-        .session_with(&SessionOptions { n_threads: threads as i32, ..Default::default() })
+        .session_with(&SessionOptions { n_threads: threads as i32, kv_type, ..Default::default() })
         .map_err(|e| format!("could not start the voice model: {e}"))?;
     let options = RunOptions { language: language.map(str::to_string), ..Default::default() };
     let speech_ms = range.len() / 16;
