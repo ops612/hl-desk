@@ -1,0 +1,35 @@
+name: ai-screen
+on:
+  push:
+    branches: [spike/ai-screen-test]
+permissions:
+  contents: read
+jobs:
+  ai:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3.5:4b", "qwen3.5:9b"]
+        task: [calc, note, edit, total]
+    env: { DO_NOT_TRACK: "1", CUA_TELEMETRY_ENABLED: "0", CUA_DRIVER_RS_TELEMETRY_ENABLED: "0", PYTHONUTF8: "1", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          gh release download cua-driver-rs-v0.87.0 -R trycua/cua -p "cua-driver-rs-0.87.0-windows-x86_64-binary.zip"
+          mkdir cua out; python -m zipfile -e cua-driver*.zip cua
+          gh release download -R ollama/ollama -p "ollama-windows-amd64.zip"; mkdir ol; python -m zipfile -e ollama-windows-amd64.zip ol; rm ollama-windows-amd64.zip
+          (./ol/ollama.exe serve > ollama.log 2>&1 &) ; sleep 6; ./ol/ollama.exe --version; ./ol/ollama.exe pull ${{ matrix.model }} 2>&1 | tail -1
+      - shell: bash
+        run: |
+          (./ol/ollama.exe serve > ollama2.log 2>&1 &) ; sleep 5
+          python agent.py "${{ matrix.model }}" "${{ matrix.task }}"
+      - id: n
+        if: always()
+        shell: bash
+        run: echo "n=$(echo '${{ matrix.model }}-${{ matrix.task }}' | tr ':' '-')" >> $GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ steps.n.outputs.n }}", path: out }
