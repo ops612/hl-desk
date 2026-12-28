@@ -1,17 +1,17 @@
 name: ai-screen
 on:
   push:
-    branches: [spike/ai-screen-test]
+    branches: [spike/ai-screen-2]
 permissions:
   contents: read
 jobs:
   ai:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        model: ["qwen3.5:4b", "qwen3.5:9b"]
+        model: ["qwen3.5:9b", "gemma4:12b"]
         task: [calc, note, edit, total]
     env: { DO_NOT_TRACK: "1", CUA_TELEMETRY_ENABLED: "0", CUA_DRIVER_RS_TELEMETRY_ENABLED: "0", PYTHONUTF8: "1", GH_TOKEN: "${{ github.token }}" }
     steps:

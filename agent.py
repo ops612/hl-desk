@@ -14,12 +14,12 @@ SCHEMA = {"type": "object", "properties": {
     "reason": {"type": "string"},
     "action": {"type": "string", "enum": ["open_app", "click", "set_text", "press_keys", "switch_window", "finished"]},
     "number": {"type": "integer"}, "text": {"type": "string"}}, "required": ["reason", "action", "number", "text"]}
-SYS = """You control a Windows computer, one action at a time. You get the goal, what you did so far, the open windows and the controls of the current window, each with a [number].
+SYS = """You control a Windows computer, one action at a time. You get the goal, what you did so far, the open windows and the controls of the current window, each with a #number. The #number only names a control: calculator button \"7\" may be #3, and you click it with number 3.
 Actions:
 - open_app: text = Calculator or Notepad
 - click: number = the control to press
 - set_text: number = an edit box, text = its complete new content (replaces everything in it; keep line breaks)
-- press_keys: text = a key or shortcut such as ctrl+s or enter
+- press_keys: text = one key or shortcut such as ctrl+s or enter; never leave text empty. ctrl+s opens the Save window in Notepad
 - switch_window: number = the window's number
 - finished: only when the goal is fully done and you can see it is done
 Answer with JSON: reason (one short sentence), action, number (0 if unused), text (empty if unused)."""
@@ -42,7 +42,7 @@ def kill():
     for n in ("win32calc.exe", "CalculatorApp.exe", "notepad.exe"): subprocess.run(["taskkill", "/f", "/im", n], capture_output=True)
 def attempt(k):
     kill(); shutil.rmtree(W, ignore_errors=True); os.makedirs(W); open(W + r"\order.txt", "w", newline="\r\n").write(ORDER)
-    pids, cur, log, t0, claimed, calc_ok = [], None, [], time.time(), False, False
+    pids, cur, log, t0, claimed, calc_ok, last = [], None, [], time.time(), False, False, None
     if TASK == "edit":
         p = subprocess.Popen(["notepad.exe", W + r"\order.txt"]); time.sleep(3); pids.append(p.pid)
     for step in range(1, 26):
@@ -57,7 +57,11 @@ def attempt(k):
             cur = now["window_id"]; s = call("get_window_state", pid=now["pid"], window_id=cur, include_screenshot=False)
             snap, tree = s.get("snapshot_id", ""), s.get("tree_markdown", str(s))
             if re.search(r"4,?736", tree) and "calc" in now["title"].lower(): calc_ok = True
-            view = re.sub(r" ?actions=\[[^\]]*\]| ?id=[\w.]+", "", tree)[:7000]
+            view = re.sub(r"\[(\d+)\] ", r"#\1 ", re.sub(r" ?actions=\[[^\]]*\]| ?id=[\w.]+", "", tree))[:7000]
+        # what the last action changed, so the model does not repeat something that did nothing
+        seen = (tuple(w["title"] for w in wins), re.sub(r"s\d+", "", tree))
+        if log and last is not None and "FAILED" not in log[-1]: log[-1] += " (the screen changed)" if seen != last else " (NOTHING CHANGED: try something else)"
+        last = seen
         prompt = f"GOAL: {GOALS[TASK]}\n\nDONE SO FAR:\n" + ("\n".join(log[-10:]) or "nothing") + "\n\nOPEN WINDOWS:\n" + \
             ("\n".join(f"{i+1}. {w['title']}" for i, w in enumerate(wins)) or "none") + f"\n\nCURRENT WINDOW: {now['title'] if now else 'none'}\n{view}\n\nNext action?"
         t = time.time()
@@ -72,7 +76,9 @@ def attempt(k):
                 if r["pid"] not in pids: pids.append(r["pid"])
                 time.sleep(2); cur = ((r.get("windows") or [{}])[0]).get("window_id")
         elif act == "switch_window" and 0 < n <= len(wins): cur = ids[n - 1]
-        elif now and act == "click": r = call("click", pid=now["pid"], window_id=cur, element_token=f"{snap}:{n}")
+        elif now and act == "click":
+            menu = re.search(rf'\[{n}\] MenuItem', tree)
+            r = call("click", pid=now["pid"], window_id=cur, element_token=f"{snap}:{n}", **({"action": "expand"} if menu and "expand" in tree[menu.start():].split("\n")[0] else {}))
         elif now and act == "set_text": r = call("set_value", pid=now["pid"], window_id=cur, element_token=f"{snap}:{n}", value=text)
         elif now and act == "press_keys":
             ks = [x.strip().lower() for x in text.split("+")]; r = call("press_key", pid=now["pid"], window_id=cur, key=ks[-1], modifiers=ks[:-1])
