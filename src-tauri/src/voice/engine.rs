@@ -77,9 +77,14 @@ fn physical_cores() -> Option<usize> {
     (cores > 0).then_some(cores)
 }
 
+/// Apple silicon has no hyper-threads: every logical core is a physical one.
 #[cfg(not(windows))]
 fn physical_cores() -> Option<usize> {
-    None
+    if cfg!(target_arch = "aarch64") {
+        std::thread::available_parallelism().ok().map(|n| n.get())
+    } else {
+        None
+    }
 }
 
 pub fn thread_count() -> usize {
