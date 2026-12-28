@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "speak",
+  "description": "The speak-to-type bar (label speak, created in voice/speak.rs). core:default lets it listen for speak://view and voice://level. Its voice_speak_* and app_log commands are app commands, not ACL-checked while the app defines no app manifest (build.rs).",
+  "windows": ["speak"],
+  "permissions": ["core:default"]
+}

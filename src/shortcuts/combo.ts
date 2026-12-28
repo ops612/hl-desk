@@ -4,8 +4,8 @@
 // always in that order; the key is a KeyboardEvent.code. Rust parses the same strings
 // (src-tauri/src/shortcuts.rs).
 
-export type ShortcutId = "open" | "capture" | "translate";
-export const SHORTCUT_IDS: ShortcutId[] = ["open", "capture", "translate"];
+export type ShortcutId = "open" | "capture" | "translate" | "speak";
+export const SHORTCUT_IDS: ShortcutId[] = ["open", "capture", "translate", "speak"];
 export type Combos = Record<ShortcutId, string>;
 
 const MODS = ["Ctrl", "Alt", "Shift", "Super"] as const;
@@ -14,7 +14,7 @@ type Mod = (typeof MODS)[number];
 /** The built-in combos: Cmd on macOS, Ctrl elsewhere (same as before 0.1.14). */
 export function defaults(mac: boolean): Combos {
   const main = mac ? "Shift+Super" : "Ctrl+Shift";
-  return { open: `${main}+Space`, capture: `${main}+Digit2`, translate: `${main}+Digit1` };
+  return { open: `${main}+Space`, capture: `${main}+Digit2`, translate: `${main}+Digit1`, speak: `${main}+KeyD` };
 }
 
 /** Keys a shortcut may end with: letters, digits, F1-F12, Space and the punctuation keys. */
@@ -97,10 +97,11 @@ export const LABELS: Record<ShortcutId, string> = {
   open: "Open or close HL Desk",
   capture: "Capture an area",
   translate: "Translate window",
+  speak: "Speak to type",
 };
 
 /** Why a change was refused (Rust shortcuts_set): another app holds the combo, or another
- * HL Desk shortcut ("open", "capture", "translate", or "device": the capture key setting). */
+ * HL Desk shortcut ("open", "capture", "translate", "speak", or "device": the capture key setting). */
 export type Refusal = { id: string; combo: string; kept: string; taken: boolean; other: string | null };
 
 /** The red line under the row. */

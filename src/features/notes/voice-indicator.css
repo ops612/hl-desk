@@ -1,0 +1,18 @@
+/* Five small indigo bars, driven by the real microphone level (scaleY set by the page). */
+.voice-bars { display: inline-flex; flex: none; align-items: center; gap: 2px; height: 14px; }
+.voice-bars i {
+  width: 2px; height: 14px; border-radius: 1px; background: var(--indigo);
+  transform: scaleY(0.2); transition: transform 100ms var(--ease);
+}
+/* Three dots while the words are written down. */
+.voice-dots { display: inline-flex; flex: none; align-items: center; gap: 3px; height: 14px; }
+.voice-dots i {
+  width: 4px; height: 4px; border-radius: 50%; background: var(--indigo);
+  animation: voice-dot 900ms var(--ease) infinite;
+}
+.voice-dots i:nth-child(2) { animation-delay: 150ms; }
+.voice-dots i:nth-child(3) { animation-delay: 300ms; }
+@keyframes voice-dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.5; } 30% { transform: translateY(-3px); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .voice-bars i { transform: scaleY(0.5) !important; }
+}

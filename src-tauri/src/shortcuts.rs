@@ -1,5 +1,5 @@
-//! The three global shortcuts each person can change in Settings > Shortcuts: open or close
-//! HL Desk, capture an area, and the Translate window. Front end: src/shortcuts/.
+//! The global shortcuts each person can change in Settings > Shortcuts: open or close HL Desk,
+//! capture an area, the Translate window, and speak to type (only while voice to text is on). Front end: src/shortcuts/.
 //!
 //! A combo is stored as modifiers then one key, joined by "+": "Ctrl+Shift+Digit2",
 //! "Shift+Super+Space" (Super is Cmd on macOS, the Win key on Windows; the key is a
@@ -12,7 +12,13 @@
 //! these; screenshot/keys.rs registers it next to the capture shortcut.
 //! Commands are named "shortcuts_<name>" and routed here by lib.rs.
 
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+};
 
 use serde::Serialize;
 use tauri::{ipc::Invoke, AppHandle, Emitter};
@@ -20,15 +26,15 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut, Short
 
 use crate::applog;
 
-pub const IDS: [&str; 3] = ["open", "capture", "translate"];
+pub const IDS: [&str; 4] = ["open", "capture", "translate", "speak"];
 /// Sent to every window after a change: the combos by id.
 const CHANGED_EVENT: &str = "shortcuts-changed";
 
 /// The built-in combos (the keys HL Desk had before 0.1.14), in IDS order.
 #[cfg(target_os = "macos")]
-const DEFAULTS: [&str; 3] = ["Shift+Super+Space", "Shift+Super+Digit2", "Shift+Super+Digit1"];
+const DEFAULTS: [&str; 4] = ["Shift+Super+Space", "Shift+Super+Digit2", "Shift+Super+Digit1", "Shift+Super+KeyD"];
 #[cfg(not(target_os = "macos"))]
-const DEFAULTS: [&str; 3] = ["Ctrl+Shift+Space", "Ctrl+Shift+Digit2", "Ctrl+Shift+Digit1"];
+const DEFAULTS: [&str; 4] = ["Ctrl+Shift+Space", "Ctrl+Shift+Digit2", "Ctrl+Shift+Digit1", "Ctrl+Shift+KeyD"];
 
 pub fn default_combo(id: &str) -> Option<&'static str> {
     IDS.iter().position(|i| *i == id).map(|n| DEFAULTS[n])
@@ -134,11 +140,21 @@ fn run(app: &AppHandle, id: &str) {
         "open" => crate::toggle_window(app),
         "capture" => crate::screenshot::start_capture(app.clone()),
         "translate" => crate::translator::open_soon(app),
+        "speak" => crate::voice::speak::toggle(app),
         _ => {}
     }
 }
 
+/// "Speak to type" takes its keys only while it can be used (voice.rs wants_keys), so other apps
+/// keep them until then. Its combo can still be changed.
+static SPEAK_ON: AtomicBool = AtomicBool::new(false);
+/// It really holds them. Releasing keys it does not hold could release another shortcut's.
+static SPEAK_HELD: AtomicBool = AtomicBool::new(false);
+
 fn register(app: &AppHandle, id: &'static str, shortcut: Shortcut) -> Result<(), String> {
+    if id == "speak" && !SPEAK_ON.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     app.global_shortcut()
         .on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state() == ShortcutState::Pressed {
@@ -146,17 +162,68 @@ fn register(app: &AppHandle, id: &'static str, shortcut: Shortcut) -> Result<(),
                 run(app, id);
             }
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if id == "speak" {
+        SPEAK_HELD.store(true, Ordering::SeqCst);
+    }
+    Ok(())
 }
 
 fn unregister(app: &AppHandle, id: &str, shortcut: Shortcut) {
+    if id == "speak" && !SPEAK_HELD.swap(false, Ordering::SeqCst) {
+        return;
+    }
     if let Err(e) = app.global_shortcut().unregister(shortcut) {
         applog::warn(&format!("shortcuts: could not release {id}: {e}"));
     }
 }
 
+/// Voice to text can or cannot be used now: takes or releases the "Speak to type" keys. An error
+/// is the line for Settings. Any thread but the main one: the work is done there, as every other
+/// change of the shortcuts is, so two of them cannot wait for each other.
+pub fn update_speak(app: &AppHandle) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        // Asked here, so the last change always wins.
+        let on = crate::voice::wants_keys(&handle);
+        let _ = tx.send(set_speak_now(&handle, on));
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+fn set_speak_now(app: &AppHandle, on: bool) -> Result<(), String> {
+    let state = lock();
+    let Some(entry) = state.current.get("speak") else { return Ok(()) };
+    SPEAK_ON.store(on, Ordering::SeqCst);
+    if !on {
+        unregister(app, "speak", entry.shortcut);
+        return Ok(());
+    }
+    take_speak(app, &state)
+}
+
+/// Registers the "Speak to type" keys if they are wanted, not held yet and free. Also called after
+/// every other change of the shortcuts, which may have freed them.
+fn take_speak(app: &AppHandle, state: &State) -> Result<(), String> {
+    let Some(entry) = state.current.get("speak") else { return Ok(()) };
+    if state.paused || !SPEAK_ON.load(Ordering::SeqCst) || SPEAK_HELD.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    if let Some(other) = clash("speak", &entry.shortcut, &state.current) {
+        applog::info(&format!("shortcuts: speak {} is used by {other}", entry.combo));
+        return Err("Another HL Desk shortcut uses the Speak to type keys. Pick other keys under Shortcuts.".into());
+    }
+    register(app, "speak", entry.shortcut).map_err(|e| {
+        applog::warn(&format!("shortcuts: could not register speak {} (another app may use it): {e}", entry.combo));
+        "The Speak to type keys are in use by another app. Pick other keys under Shortcuts.".to_string()
+    })
+}
+
 /// Called once at start-up, before the device capture key (screenshot/keys.rs).
 pub fn init(app: &AppHandle) {
+    SPEAK_ON.store(crate::voice::wants_keys(app), Ordering::SeqCst);
     let saved = crate::settings::shortcuts(app);
     let mut state = lock();
     for id in IDS {
@@ -198,11 +265,13 @@ fn resume(app: &AppHandle, state: &mut State) {
         return;
     }
     state.paused = false;
-    for (id, entry) in &state.current {
+    // Speak to type last: it gives way when another shortcut has the same keys.
+    for (id, entry) in state.current.iter().filter(|(id, _)| **id != "speak") {
         if let Err(e) = register(app, *id, entry.shortcut) {
             applog::warn(&format!("shortcuts: could not register {id} {} again: {e}", entry.combo));
         }
     }
+    let _ = take_speak(app, state);
 }
 
 fn combos(state: &State) -> BTreeMap<&'static str, String> {
@@ -291,6 +360,7 @@ fn shortcuts_set(app: AppHandle, id: String, combo: String) -> Result<SetResult,
     }
     applog::info(&format!("shortcuts: {id} is now {combo}"));
     state.current.insert(id, Entry { combo, shortcut: new });
+    let _ = take_speak(&app, &state);
     changed(&app, &state);
     Ok(SetResult { combos: combos(&state), refusals: vec![] })
 }
@@ -343,6 +413,7 @@ fn shortcuts_reset(app: AppHandle) -> SetResult {
             }
         }
     }
+    let _ = take_speak(&app, &state);
     changed(&app, &state);
     SetResult { combos: combos(&state), refusals }
 }

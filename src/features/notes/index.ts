@@ -4,7 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { icon } from "../../icons";
 import { barScales, clock, meterState, onLevel, type Meter } from "./voice-meter";
+import "./voice-indicator.css";
 import "./notes.css";
+import { languageName } from "./languages";
 
 interface NoteSummary {
   id: number;
@@ -40,8 +42,8 @@ const api = {
   dictationStatus: () => invoke<{ available: boolean; off: boolean }>("notes_dictation_status"),
   dictate: () => invoke<boolean>("notes_dictate"),
   dictationStop: (end: boolean) => invoke<void>("notes_dictation_stop", { end }),
-  // Offline voice to text (Windows, Settings switch; Rust: voice.rs).
-  voiceStatus: () => invoke<{ supported: boolean; enabled: boolean }>("voice_status"),
+  // Offline voice to text (Settings switch; Rust: voice.rs).
+  voiceStatus: () => invoke<{ enabled: boolean; installed: boolean; language: string }>("voice_status"),
   voiceStop: () => invoke<string>("voice_stop"),
   voiceCancel: () => invoke<void>("voice_cancel"),
 };
@@ -440,8 +442,10 @@ export function mount(el: HTMLElement): void {
   let quietTimer: number | undefined;
   /** Show the "didn't start" hint (a failed start, or no text after one). */
   let voiceTrouble = false;
-  /** Settings > Voice to text > Offline mode is on (Windows): the mic records in the app, no Win+H. */
+  /** Settings > Voice to text is on: the mic records in the app, not with the computer's dictation. */
   let offlineOn = false;
+  /** The language chosen there ("auto" or a code). */
+  let offlineLanguage = "auto";
   /** The current dictation is an offline recording. */
   let offline = false;
   /** An offline recording is being written down. */
@@ -481,10 +485,13 @@ export function mount(el: HTMLElement): void {
     renderVoice();
   });
 
+  // The shortcut is global while voice to text is on, so it reaches Rust, not this page.
+  void listen("voice://stop-note", () => stopDictation(true, "shortcut"));
+
   async function refreshOffline(): Promise<boolean> {
-    if (isMac) return false;
     const s = await api.voiceStatus().catch(() => null);
-    offlineOn = !!s?.supported && s.enabled;
+    offlineOn = !!s?.enabled && s.installed;
+    offlineLanguage = s?.language ?? "auto";
     renderVoice();
     return offlineOn;
   }
@@ -493,7 +500,9 @@ export function mount(el: HTMLElement): void {
     const editor = !editorView.hidden;
     countEl.hidden = editor;
     voiceHint.hidden = !editor;
-    mic.hidden = voice !== null && !voice.available;
+    // The computer's own dictation matters only while voice to text is off in Settings.
+    const osOnly = !offlineOn && !offline;
+    mic.hidden = osOnly && voice !== null && !voice.available;
     micDivider.hidden = mic.hidden;
     listMic.hidden = mic.hidden;
     mic.setAttribute("aria-pressed", String(dictating));
@@ -501,7 +510,7 @@ export function mount(el: HTMLElement): void {
     micLabel.textContent = dictating ? "Stop" : "Dictate";
     mic.title = dictating ? "Stop dictation (Esc)" : `Dictate (${dictateKeys})`;
     mic.disabled = writing;
-    const off = voice?.off === true && isMac;
+    const off = osOnly && voice?.off === true && isMac;
     voiceSettings.hidden = !editor || !off;
     // What sits before the text: live bars (offline, recording), dots (writing), a still mic (the
     // computer's own dictation), or nothing.
@@ -509,7 +518,7 @@ export function mount(el: HTMLElement): void {
     let esc = false;
     let text: string;
     let tip: string | null = null;
-    if (voice && !voice.available) {
+    if (osOnly && voice && !voice.available) {
       text = isMac ? "Dictation isn't available on this Mac" : "Voice typing isn't available on this PC";
     } else if (off) {
       text = "Dictation is off on this Mac";
@@ -539,7 +548,7 @@ export function mount(el: HTMLElement): void {
       // Bars move only with real level events: flat while stale or silent.
       if (state !== "live") setBars(null);
     } else if (offlineOn) {
-      text = "Speak in English (offline mode)";
+      text = offlineLanguage === "auto" ? "Speak in any language" : `Speak in ${languageName(offlineLanguage)}`;
     } else if (voiceTrouble) {
       text = DICTATION_TROUBLE;
     } else if (dictating) {
@@ -583,7 +592,7 @@ export function mount(el: HTMLElement): void {
   }
 
   async function startDictation(): Promise<void> {
-    if (!draft || editorView.hidden || voice?.available === false) return;
+    if (!draft || editorView.hidden || (voice?.available === false && !offlineOn)) return;
     // One start at a time: a double click or Ctrl+Shift+D while a start is under way does nothing.
     if (writing || starting || dictating) return;
     // Focus the note at the cursor (the click on the mic must not move it).
@@ -643,7 +652,7 @@ export function mount(el: HTMLElement): void {
     renderVoice();
   }
 
-  // ---- Offline voice to text (Windows; Rust: voice.rs) ----
+  // ---- Offline voice to text (Rust: voice.rs) ----
   // notes_dictate starts recording; Stop, Esc or 120 s stop it, voice_stop writes it down on a
   // background thread and the text goes in at the cursor (the input event runs autosave).
 

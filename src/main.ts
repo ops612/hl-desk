@@ -177,6 +177,7 @@ const copyTwice = [cmdKey, "C", "C"];
 const openKeys: string[] = [];
 const captureKeys: string[] = [];
 const translatorKeys: string[] = [];
+const speakKeys: string[] = [];
 const dictateKeys = [cmdKey, shiftKey, "D"];
 const ICON_KEYBOARD = svg('<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M10 14h4"/>');
 // [title, hint, keys, icon, new?]
@@ -190,12 +191,16 @@ const welcomeItems: GuideRow[] = [
     [cmdKey, "C"], svg('<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/>')],
   ["Translate", "Select text, copy twice. Screenshots: Translate button", copyTwice, ICON_TRANSLATE],
   ["Translate window", "Type or paste, then copy the English", translatorKeys, ICON_TRANSLATE],
-  ["Voice to text", "Click the mic in a note and speak", dictateKeys, ICON_MIC],
+  ["Speak to type", "Turn on in Settings, click in any app, press and speak", speakKeys, ICON_MIC],
   ["Sign a PDF", "Header pen button: click your signature, then the page", [], ICON_SIGN],
 ];
 // "New in HL Desk" (What's new on the Updated line): rows per version. A later release adds an
 // entry; a version without one shows the newest entry.
 const whatsNew: Record<string, GuideRow[]> = {
+  "0.1.20": [
+    ["Speak to type", "Turn on in Settings, click in any app, press and speak", speakKeys, ICON_MIC, true],
+    ["Choose your language", "Cantonese, Mandarin, English and 27 more, in 繁體 or 简体", [], ICON_TRANSLATE, true],
+  ],
   "0.1.16": [
     ["Arrows and circles", "In the screenshot editor: A arrow, O circle", ["A", "O"], ICON_IMAGE, true],
     ["Sign a PDF", "Save your signature, chop and bank details once, click to place", [], ICON_SIGN, true],
@@ -229,6 +234,7 @@ watchShortcuts((c) => {
   openKeys.splice(0, openKeys.length, ...comboParts(c.open, isMac));
   captureKeys.splice(0, captureKeys.length, ...comboParts(c.capture, isMac));
   translatorKeys.splice(0, translatorKeys.length, ...comboParts(c.translate, isMac));
+  speakKeys.splice(0, speakKeys.length, ...comboParts(c.speak, isMac));
 });
 const keycaps = (keys: string[]) => keys.map((k) => `<kbd class="keycap">${k}</kbd>`).join("");
 const guideRows = (rows: GuideRow[]) =>

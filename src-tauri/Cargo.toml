@@ -1,6 +1,6 @@
 [package]
 name = "hl-desk"
-version = "0.1.19"
+version = "0.1.20"
 description = "HL Desk: clipboard history, screenshots and notes in the menu bar"
 edition = "2021"
 publish = false
@@ -47,6 +47,13 @@ sha2 = "0.10"
 # time: the wait before an AI translation retry (ai.rs).
 tokio = { version = "1", default-features = false, features = ["sync", "time"] }
 
+# Voice to text (voice.rs): the default microphone (Apache-2.0), and Traditional / Simplified
+# Chinese (voice/text.rs, OpenCC's tables, Apache-2.0). The engine itself: transcribe-cpp below.
+cpal = "0.18"
+ferrous-opencc = "0.2.3"
+# Reads the test recordings (voice/engine.rs tests, and the --voice-test hook CI runs).
+hound = "3.5"
+
 # macOS pasteboard access for the clipboard feature: changeCount polling and skipping
 # org.nspasteboard.ConcealedType (password managers). NSEvent, NSScreen, NSWindow: the translate
 # card goes on the screen under the pointer and comes up without taking the focus (translate.rs).
@@ -55,7 +62,10 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSURL", "NSData", "NSDictionary", "NSError"] }
 # Text recognition (ocr.rs): Vision's VNRecognizeTextRequest.
 objc2-vision = "0.3"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSApplication", "NSResponder", "NSEvent", "NSScreen", "NSWindow", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSApplication", "NSResponder", "NSEvent", "NSScreen", "NSWindow", "NSRunningApplication", "NSWorkspace", "libc", "objc2-core-foundation"] }
+# Microphone permission (voice/mac.rs).
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
+block2 = "0.6"
 
 # Windows clipboard formats for the clipboard feature: skip copies marked private
 # (ExcludeClipboardContentFromMonitorProcessing, Clipboard Viewer Ignore, CanIncludeInClipboardHistory = 0).
@@ -63,21 +73,29 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 # Threading: the clipboard owner's process name (device screenshot only from the snipping tool).
 # LibraryLoader: the translate clipboard listener's message-only window (translate.rs).
 # Storage_FileSystem: GetDriveTypeW, so copied files on a mapped network drive are not looked up.
-# SystemInformation: GetLogicalProcessorInformation, the physical core count for whisper (voice.rs).
+# SystemInformation: GetLogicalProcessorInformation, the physical core count for the voice engine (voice/engine.rs).
+# Security: whether the app in front runs as administrator (voice/typing.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Text recognition (ocr.rs): Windows.Media.Ocr (same windows version as already in Cargo.lock).
 windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Storage_Streams", "System_UserProfile"] }
 windows-future = "0.3"
-# Offline voice to text (voice.rs, Windows only): whisper.cpp built from source with cmake
-# (whisper-rs: Unlicense; whisper.cpp: MIT) and the default microphone through cpal (Apache-2.0).
-# raw-api: the C callback types used to time the encoder and decoder.
-whisper-rs = { version = "0.16", features = ["raw-api"] }
-cpal = "0.18"
 
-[target.'cfg(windows)'.dev-dependencies]
-# Reads the voice test fixture (voice.rs tests).
-hound = "3.5"
+# The voice engine (voice/engine.rs). Windows: one CPU library per processor generation, loaded at
+# run time (build.rs puts them next to the app). macOS: built in; Metal on Apple silicon only.
+[target.'cfg(windows)'.dependencies.transcribe-cpp]
+version = "0.6.0"
+default-features = false
+features = ["dynamic-backends"]
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies.transcribe-cpp]
+version = "0.6.0"
+default-features = false
+features = ["metal"]
+
+[target.'cfg(all(target_os = "macos", not(target_arch = "aarch64")))'.dependencies.transcribe-cpp]
+version = "0.6.0"
+default-features = false
 
 [profile.release]
 codegen-units = 1

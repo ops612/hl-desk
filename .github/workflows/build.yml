@@ -140,8 +140,15 @@ jobs:
           bin="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
           archs=$(lipo -archs "$bin"); echo "archs: $archs"
           case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::not universal: $archs"; exit 1;; esac
+          # Strong, it would stop the app from starting before macOS 14.2 (build.rs).
+          for a in arm64 x86_64; do
+            otool -arch $a -l "$bin" | grep -B2 -A6 LC_LOAD_WEAK_DYLIB | grep -q CoreAudio.framework || { echo "::error::CoreAudio is not weakly linked ($a)"; exit 1; }
+          done
           /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :NSScreenCaptureUsageDescription' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist"
+          codesign -d --entitlements - "$app" 2>/dev/null | grep -q com.apple.security.device.audio-input || { echo "::error::the microphone entitlement is missing"; exit 1; }
+          [ -s "$app/Contents/Resources/silero-vad-v6.2-F32.gguf" ] || { echo "::error::the silence detector is missing"; exit 1; }
           xcrun stapler validate "$app"
           xcrun stapler validate "$dmg"
           spctl -a -vv -t exec "$app"
@@ -181,23 +188,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      # whisper.cpp (voice.rs; whisper-rs-sys passes GGML_* to cmake): not tuned to the runner's
-      # CPU, and AVX + F16C only (MSVC /arch:AVX), so it runs on Ivy Bridge PCs: no AVX2, FMA,
-      # BMI2 or AVX512. MSVC has no F16C switch and ggml only assumes F16C with AVX2, so
-      # __F16C__ comes in through CFLAGS/CXXFLAGS (cc, and so cmake-rs, read them); without it
-      # fp16 weights convert one by one (about 13x slower in CI). voice.rs cpu_supported()
-      # checks the same at run time, and a test checks the build. Changing these needs a new
-      # rust-cache key below, as whisper-rs-sys does not rebuild on env changes. "-D", not
-      # "/D": Git Bash would rewrite a value starting with "/" as a path.
-      GGML_NATIVE: "OFF"
-      GGML_AVX: "ON"
-      GGML_AVX2: "OFF"
-      GGML_FMA: "OFF"
-      GGML_F16C: "ON"
-      GGML_BMI2: "OFF"
-      GGML_AVX512: "OFF"
-      CFLAGS: "-D__F16C__"
-      CXXFLAGS: "-D__F16C__"
       # AI translation (src-tauri/src/ai.rs): the company Claude gateway, baked in at compile time
       # with option_env!. Unset or empty (no secret yet): the app builds and hides the AI panel.
       HL_GATEWAY_URL: ${{ vars.HL_GATEWAY_URL }}
@@ -215,12 +205,29 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          # Bump with the GGML_* flags above. The runner image is in the key because the cached
-          # whisper-rs-sys CMake build keeps the old image's MSVC paths: on a new image (14.52 next
-          # to 14.51, 2026-11-20) it failed with "cl.exe is not a full path to an existing compiler".
-          key: ggml-avx-f16c1-${{ env.ImageVersion }}
+          # The runner image is in the key because a cached CMake build (the voice engine) keeps the
+          # old image's MSVC paths: on a new image it failed with "cl.exe is not a full path to an
+          # existing compiler" (2026-11-20).
+          key: voice-${{ env.ImageVersion }}
 
       - run: npm ci
+
+      # The Visual C++ runtime ships next to the app (build.rs): the voice engine needs it, and a
+      # PC may have none or an old one.
+      - name: Find the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dir = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $dir) { throw "no Visual C++ runtime found" }
+          "HL_VC_REDIST=$($dir.FullName)" >> $env:GITHUB_ENV
+
+      # The voice engine for Ivy Bridge processors, from the same crate version as the app's.
+      - name: Build the engine version the crate leaves out
+        shell: bash
+        run: |
+          python scripts/ivybridge.py "$(cygpath -w "$RUNNER_TEMP/ivy")"
+          echo "HL_VOICE_EXTRA=$(cygpath -w "$RUNNER_TEMP/ivy/out")" >> "$GITHUB_ENV"
 
       - name: Build
         env:
@@ -240,6 +247,61 @@ jobs:
           [ -s "${exes[0]}.sig" ] || { echo "::error::updater signature missing: ${exes[0]}.sig (is TAURI_SIGNING_PRIVATE_KEY set?)"; exit 1; }
           ls -l src-tauri/target/release/bundle/nsis/
 
+      # The voice model for the voice test (voice/engine.rs), from the pinned URL in voice.rs,
+      # checked against its pinned sha256; cached between runs.
+      - name: Cache the voice model
+        uses: actions/cache@v4
+        with:
+          path: ~/voice-models
+          key: voice-model-${{ hashFiles('src-tauri/src/voice.rs') }}
+          restore-keys: voice-model-
+
+      - name: Download the voice model
+        shell: bash
+        run: |
+          set -euo pipefail
+          url=$(grep -o 'https://[^"]*gguf' src-tauri/src/voice.rs | head -n 1)
+          sha=$(grep -A5 'const MODEL: ModelFile' src-tauri/src/voice.rs | grep -oE '[0-9a-f]{64}' | head -n 1)
+          [ -n "$url" ] && [ -n "$sha" ] || { echo "::error::MODEL_URL or sha256 not found in voice.rs"; exit 1; }
+          mkdir -p ~/voice-models
+          f=~/voice-models/$(basename "$url")
+          [ -s "$f" ] || curl -fsSL --retry 5 -o "$f" "$url"
+          echo "$sha  $f" | sha256sum -c -
+
+      # Installs the app as an update would, then runs it: it links to the voice engine's DLLs and
+      # does not start without them next to it, and a broken app cannot update itself back.
+      - name: Install it and run it
+        shell: pwsh
+        run: |
+          $setup = (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
+          $dir = Join-Path $env:RUNNER_TEMP "installed"
+          Start-Process $setup -ArgumentList "/S", "/D=$dir" -Wait
+          Get-ChildItem $dir | Format-Table Name, Length
+          $need = "transcribe.dll","ggml.dll","ggml-base.dll","ggml-cpu-x64.dll","ggml-cpu-sandybridge.dll","ggml-cpu-ivybridge.dll","ggml-cpu-haswell.dll","vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","silero-vad-v6.2-F32.gguf"
+          foreach ($f in $need) { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f is not next to the installed app" } }
+          $exe = (Get-ChildItem $dir -Filter *.exe | Where-Object Name -notmatch "uninstall").FullName
+          $model = (Get-Item "$HOME/voice-models/*.gguf").FullName
+          $wav = (Get-Item src-tauri/tests/fixtures/voice-yue.wav).FullName
+          $env:PATH = "$env:SystemRoot\System32"
+          # Once as installed, once with only the engine versions a 2012 processor can run.
+          foreach ($round in "as installed", "2012 processor") {
+            if ($round -ne "as installed") {
+              Get-ChildItem $dir -Filter "ggml-cpu-*.dll" | Where-Object Name -notmatch "ivybridge" | Remove-Item
+            }
+            $txt = Join-Path $env:TEMP "hl-desk-voice-test.txt"
+            Remove-Item $txt -ErrorAction SilentlyContinue
+            $p = Start-Process $exe -ArgumentList "--voice-test", "`"$model`"", "`"$wav`"" -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "${round}: the installed app ended with $($p.ExitCode)" }
+            $out = Get-Content $txt -Encoding UTF8 -Raw
+            Write-Host "${round}: $out"
+            if ($out -notmatch [regex]::Escape([string][char]0x6C38 + [char]0x591C)) { throw "${round}: the test sentence was not written down" }
+          }
+          $p = Start-Process $exe -ArgumentList "--hidden" -PassThru
+          Start-Sleep 12
+          if ($p.HasExited) { throw "the installed app closed by itself with $($p.ExitCode)" }
+          Stop-Process $p -Force
+
+      # Only after the installed app has run.
       - uses: actions/upload-artifact@v4
         with:
           name: HL-Desk-windows
@@ -250,30 +312,11 @@ jobs:
           retention-days: 14
           compression-level: 0
 
-      # The offline voice model for the voice test (voice.rs), from the pinned URL in voice.rs,
-      # checked against its pinned sha256; cached between runs.
-      - name: Cache the voice model
-        uses: actions/cache@v4
-        with:
-          path: ~/whisper-models
-          key: whisper-ggml-base.en-a03779c8
-
-      - name: Download the voice model
-        shell: bash
-        run: |
-          set -euo pipefail
-          url=$(grep -o 'https://huggingface.co/[^"]*ggml-base.en.bin' src-tauri/src/voice.rs | head -n 1)
-          sha=$(grep -A5 'pub const MODEL: ModelFile' src-tauri/src/voice.rs | grep -oE '[0-9a-f]{64}' | head -n 1)
-          [ -n "$url" ] && [ -n "$sha" ] || { echo "::error::MODEL_URL or sha256 not found in voice.rs"; exit 1; }
-          mkdir -p ~/whisper-models
-          f=~/whisper-models/ggml-base.en.bin
-          [ -s "$f" ] || curl -fsSL -o "$f" "$url"
-          echo "$sha  $f" | sha256sum -c -
-
-      # Rust unit tests (after the build, so ../dist exists for generate_context!), including a
-      # real whisper run on src-tauri/tests/fixtures/voice-en.wav.
+      # Rust unit tests (after the build, so ../dist exists for generate_context!), including the
+      # real model on the recordings in src-tauri/tests/fixtures.
       - name: Rust unit tests
         shell: bash
         run: |
-          export HL_WHISPER_MODELS="$(cygpath -w "$HOME/whisper-models")"
+          export PATH="$PWD/src-tauri/voice-libs:$PATH"
+          export HL_VOICE_MODELS="$(cygpath -w "$HOME/voice-models")"
           cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture

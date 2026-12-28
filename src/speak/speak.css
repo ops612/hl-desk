@@ -1,0 +1,12 @@
+/* The speak-to-type bar (speak.html). Rust sizes the window to .speak-bar, so nothing stretches. */
+body.speak-page {
+  border: 1px solid var(--border); overflow: hidden; background: var(--surface);
+  user-select: none; -webkit-user-select: none; cursor: default;
+}
+.speak-bar { display: inline-flex; align-self: flex-start; align-items: center; gap: 10px; height: 40px; padding: 0 6px 0 14px; white-space: nowrap; }
+.speak-bar.plain { padding-right: 14px; }
+.speak-text { font-weight: 500; }
+.speak-info { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.speak-bar .btn { height: 28px; padding: 0 10px; border-radius: var(--radius-sm); font-size: 12px; }
+.speak-bar .btn.primary { border-color: var(--indigo); background: var(--indigo); color: #fff; font-weight: 500; }
+.speak-bar .btn.primary:hover { background: var(--indigo-hover); }
