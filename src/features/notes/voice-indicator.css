@@ -13,6 +13,9 @@
 .voice-dots i:nth-child(2) { animation-delay: 150ms; }
 .voice-dots i:nth-child(3) { animation-delay: 300ms; }
 @keyframes voice-dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.5; } 30% { transform: translateY(-3px); opacity: 1; } }
+/* The model download, in Settings and in the speak-to-type bar. */
+.voice-progress { display: block; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.voice-progress i { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--indigo); transition: width 0.2s; }
 @media (prefers-reduced-motion: reduce) {
   .voice-bars i { transform: scaleY(0.5) !important; }
 }

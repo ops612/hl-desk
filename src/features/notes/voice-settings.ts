@@ -4,6 +4,7 @@
 // src-tauri/src/voice.rs. The Notes mic uses the same settings (index.ts).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { icon } from "../../icons";
+import { downloadLine, downloadPart, type Progress } from "./download";
 import { MAIN, MORE } from "./languages";
 
 type VoiceStatus = {
@@ -15,9 +16,8 @@ type VoiceStatus = {
   language: string;
   script: "traditional" | "simplified";
 };
-type Progress = { done: number; total: number };
 
-const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+const mb = (bytes: number) => Math.floor(bytes / 1_000_000);
 
 function log(level: "info" | "warn" | "error", message: string): void {
   invoke("app_log", { level, message: `voice settings: ${message}` }).catch(() => {});
@@ -33,6 +33,7 @@ export function mountVoiceSettings(el: HTMLElement): void {
       <button class="btn voice-retry" type="button" hidden>Retry</button>
       <input class="switch voice-switch" type="checkbox" role="switch" aria-label="Speak to type" />
     </div>
+    <div class="voice-progress" role="progressbar" aria-label="Voice download" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
     <p class="setting-error voice-error" role="alert" hidden></p>
     <label class="setting voice-more" hidden><span>Language I speak</span>
       <select class="select voice-language">${options(MAIN)}<optgroup label="More languages">${options(MORE)}</optgroup></select></label>
@@ -43,6 +44,7 @@ export function mountVoiceSettings(el: HTMLElement): void {
   const hint = el.querySelector<HTMLElement>(".voice-hint")!;
   const retry = el.querySelector<HTMLButtonElement>(".voice-retry")!;
   const error = el.querySelector<HTMLElement>(".voice-error")!;
+  const bar = el.querySelector<HTMLElement>(".voice-progress")!;
   const more = el.querySelectorAll<HTMLElement>(".voice-more");
   const language = el.querySelector<HTMLSelectElement>(".voice-language")!;
   const script = el.querySelector<HTMLSelectElement>(".voice-script")!;
@@ -55,7 +57,11 @@ export function mountVoiceSettings(el: HTMLElement): void {
     retry.hidden = !canRetry;
   };
   const progress = (p: Progress) => {
-    hint.textContent = `Downloading: ${Math.floor(p.done / 1_000_000)} of ${mb(p.total)} MB`;
+    const percent = Math.floor(downloadPart(p) * 100);
+    hint.textContent = p.done >= p.total ? downloadLine(p) : `Downloading: ${downloadLine(p)}. You can close this window.`;
+    bar.hidden = false;
+    bar.setAttribute("aria-valuenow", String(percent));
+    bar.querySelector("i")!.style.width = `${percent}%`;
   };
 
   async function download(total: number): Promise<void> {
@@ -85,6 +91,7 @@ export function mountVoiceSettings(el: HTMLElement): void {
     script.value = s.script;
     more.forEach((row) => (row.hidden = !s.enabled));
     if (downloading) return;
+    bar.hidden = true;
     if (s.installed) hint.textContent = "Downloaded. Works without internet.";
     else if (s.downloading) progress({ done: s.doneBytes, total: s.totalBytes });
     else hint.textContent = `Your words go into any app. Downloads ${mb(s.totalBytes)} MB once, then works without internet.`;

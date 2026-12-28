@@ -274,6 +274,11 @@ fn resume(app: &AppHandle, state: &mut State) {
     let _ = take_speak(app, state);
 }
 
+/// The current combo of `id`.
+pub fn combo(id: &str) -> Option<String> {
+    lock().current.get(id).map(|e| e.combo.clone())
+}
+
 fn combos(state: &State) -> BTreeMap<&'static str, String> {
     state.current.iter().map(|(id, e)| (*id, e.combo.clone())).collect()
 }

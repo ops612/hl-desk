@@ -569,6 +569,8 @@ pub(crate) async fn download_file(
             return Err(format!("download stopped at {have} of {} bytes", file.size));
         }
     }
+    // Also when an earlier try had fetched it all and only the check was left.
+    report(file.size);
     let (check_path, size, sha) = (part.clone(), file.size, file.sha256);
     let checked = tauri::async_runtime::spawn_blocking(move || verify_file(&check_path, size, sha))
         .await

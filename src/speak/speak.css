@@ -10,3 +10,6 @@ body.speak-page {
 .speak-bar .btn { height: 28px; padding: 0 10px; border-radius: var(--radius-sm); font-size: 12px; }
 .speak-bar .btn.primary { border-color: var(--indigo); background: var(--indigo); color: #fff; font-weight: 500; }
 .speak-bar .btn.primary:hover { background: var(--indigo-hover); }
+.speak-bar .voice-progress { flex: none; width: 120px; }
+/* The numbers change width as they count: a fixed place keeps the bar from jumping. */
+.speak-bar .voice-progress:not([hidden]) + .speak-info { min-width: 92px; }

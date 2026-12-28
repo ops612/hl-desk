@@ -320,3 +320,4 @@ label.setting { cursor: pointer; }
 }
 /* Settings > Voice to text: the two pickers line up. */
 .voice-more .select { width: 160px; }
+.sheet-body .voice-progress { margin: 8px 0 4px; }
