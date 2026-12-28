@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HL Desk</title>
+  </head>
+  <body class="speak-page">
+    <div class="speak-bar" id="bar">
+      <span class="voice-bars" id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="voice-dots" id="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="speak-text" id="text" role="status"></span>
+      <span class="speak-info" id="info"></span>
+      <button class="btn" id="action" type="button"></button>
+      <button class="icon-btn" id="close" type="button" aria-label="Cancel">
+        <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor"
+          stroke-width="1.5" stroke-linecap="round"><path d="M3 3l8 8M11 3l-8 8" /></svg>
+      </button>
+    </div>
+    <script type="module" src="/src/speak/main.ts"></script>
+  </body>
+</html>

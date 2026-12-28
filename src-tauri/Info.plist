@@ -6,5 +6,7 @@
   <true/>
   <key>NSScreenCaptureUsageDescription</key>
   <string>HL Desk needs screen access to take screenshots you can mark up.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>HL Desk listens while you speak and writes down the words on this Mac.</string>
 </dict>
 </plist>

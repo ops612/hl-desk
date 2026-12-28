@@ -28,8 +28,8 @@ function pdfjsAssets(): Plugin {
 // Tauri expects a fixed port and the built files in ../dist (see src-tauri/tauri.conf.json).
 // The pages: the popover (index.html), the screenshot editor window (editor.html), the
 // Windows area-capture overlay (overlay.html), the corner toast (toast.html), the translate
-// card (translate.html), the Translate window (translator.html), Compress (compress.html) and
-// Sign PDF (sign.html). public/translate/ (the Bergamot engine) is copied as is.
+// card (translate.html), the Translate window (translator.html), Compress (compress.html),
+// Sign PDF (sign.html) and the speak-to-type bar (speak.html). public/translate/ (the Bergamot engine) is copied as is.
 export default defineConfig({
   clearScreen: false,
   plugins: [pdfjsAssets()],
@@ -41,7 +41,7 @@ export default defineConfig({
     target: ["es2021", "safari15", "chrome105"],
     outDir: "dist",
     rolldownOptions: {
-      input: { main: "index.html", editor: "editor.html", overlay: "overlay.html", toast: "toast.html", translate: "translate.html", translator: "translator.html", compress: "compress.html", sign: "sign.html" },
+      input: { main: "index.html", editor: "editor.html", overlay: "overlay.html", toast: "toast.html", translate: "translate.html", translator: "translator.html", compress: "compress.html", sign: "sign.html", speak: "speak.html" },
     },
   },
 });

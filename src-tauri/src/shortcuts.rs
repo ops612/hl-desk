@@ -1,5 +1,5 @@
-//! The three global shortcuts each person can change in Settings > Shortcuts: open or close
-//! HL Desk, capture an area, and the Translate window. Front end: src/shortcuts/.
+//! The global shortcuts each person can change in Settings > Shortcuts: open or close HL Desk,
+//! capture an area, the Translate window, and speak to type (only while voice to text is on). Front end: src/shortcuts/.
 //!
 //! A combo is stored as modifiers then one key, joined by "+": "Ctrl+Shift+Digit2",
 //! "Shift+Super+Space" (Super is Cmd on macOS, the Win key on Windows; the key is a
@@ -12,7 +12,13 @@
 //! these; screenshot/keys.rs registers it next to the capture shortcut.
 //! Commands are named "shortcuts_<name>" and routed here by lib.rs.
 
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+};
 
 use serde::Serialize;
 use tauri::{ipc::Invoke, AppHandle, Emitter};
@@ -20,15 +26,15 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut, Short
 
 use crate::applog;
 
-pub const IDS: [&str; 3] = ["open", "capture", "translate"];
+pub const IDS: [&str; 4] = ["open", "capture", "translate", "speak"];
 /// Sent to every window after a change: the combos by id.
 const CHANGED_EVENT: &str = "shortcuts-changed";
 
 /// The built-in combos (the keys HL Desk had before 0.1.14), in IDS order.
 #[cfg(target_os = "macos")]
-const DEFAULTS: [&str; 3] = ["Shift+Super+Space", "Shift+Super+Digit2", "Shift+Super+Digit1"];
+const DEFAULTS: [&str; 4] = ["Shift+Super+Space", "Shift+Super+Digit2", "Shift+Super+Digit1", "Shift+Super+KeyD"];
 #[cfg(not(target_os = "macos"))]
-const DEFAULTS: [&str; 3] = ["Ctrl+Shift+Space", "Ctrl+Shift+Digit2", "Ctrl+Shift+Digit1"];
+const DEFAULTS: [&str; 4] = ["Ctrl+Shift+Space", "Ctrl+Shift+Digit2", "Ctrl+Shift+Digit1", "Ctrl+Shift+KeyD"];
 
 pub fn default_combo(id: &str) -> Option<&'static str> {
     IDS.iter().position(|i| *i == id).map(|n| DEFAULTS[n])
@@ -134,11 +140,23 @@ fn run(app: &AppHandle, id: &str) {
         "open" => crate::toggle_window(app),
         "capture" => crate::screenshot::start_capture(app.clone()),
         "translate" => crate::translator::open_soon(app),
+        "speak" => crate::voice::speak::toggle(app),
         _ => {}
     }
 }
 
+/// "Speak to type" holds its keys only while voice to text is on (Settings), so other apps keep
+/// them until then. Its combo can still be changed.
+static SPEAK_ON: AtomicBool = AtomicBool::new(false);
+
+fn holds_keys(id: &str) -> bool {
+    id != "speak" || SPEAK_ON.load(Ordering::SeqCst)
+}
+
 fn register(app: &AppHandle, id: &'static str, shortcut: Shortcut) -> Result<(), String> {
+    if !holds_keys(id) {
+        return Ok(());
+    }
     app.global_shortcut()
         .on_shortcut(shortcut, move |app, _shortcut, event| {
             if event.state() == ShortcutState::Pressed {
@@ -150,13 +168,42 @@ fn register(app: &AppHandle, id: &'static str, shortcut: Shortcut) -> Result<(),
 }
 
 fn unregister(app: &AppHandle, id: &str, shortcut: Shortcut) {
+    if !holds_keys(id) {
+        return;
+    }
     if let Err(e) = app.global_shortcut().unregister(shortcut) {
         applog::warn(&format!("shortcuts: could not release {id}: {e}"));
     }
 }
 
+/// Voice to text was turned on or off: takes or releases the "Speak to type" keys. An error is
+/// the line for Settings.
+pub fn set_speak(app: &AppHandle, on: bool) -> Result<(), String> {
+    let state = lock();
+    let Some(entry) = state.current.get("speak") else { return Ok(()) };
+    if on == SPEAK_ON.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    if !on {
+        if !state.paused {
+            unregister(app, "speak", entry.shortcut);
+        }
+        SPEAK_ON.store(false, Ordering::SeqCst);
+        return Ok(());
+    }
+    SPEAK_ON.store(true, Ordering::SeqCst);
+    if state.paused {
+        return Ok(());
+    }
+    register(app, "speak", entry.shortcut).map_err(|e| {
+        applog::warn(&format!("shortcuts: could not register speak {} (another app may use it): {e}", entry.combo));
+        "The Speak to type keys are in use by another app. Pick other keys under Shortcuts.".to_string()
+    })
+}
+
 /// Called once at start-up, before the device capture key (screenshot/keys.rs).
 pub fn init(app: &AppHandle) {
+    SPEAK_ON.store(crate::voice::enabled(app), Ordering::SeqCst);
     let saved = crate::settings::shortcuts(app);
     let mut state = lock();
     for id in IDS {

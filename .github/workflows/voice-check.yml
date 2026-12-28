@@ -1,0 +1,42 @@
+# Temporary while feature/speak-to-type is built: a quick compile and test on both systems.
+name: voice-check
+on:
+  push:
+    branches: [feature/speak-to-type]
+permissions:
+  contents: read
+concurrency:
+  group: voice-check
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: src-tauri, key: "voice-${{ env.ImageVersion }}", cache-on-failure: true }
+      - run: mkdir -p dist && echo ok > dist/index.html
+      - name: Voice model
+        run: |
+          url=$(grep -o 'https://huggingface.co/[^"]*gguf' src-tauri/src/voice.rs | head -n 1)
+          sha=$(grep -A5 'const MODEL: ModelFile' src-tauri/src/voice.rs | grep -oE '[0-9a-f]{64}')
+          mkdir -p ~/voice-models; f=~/voice-models/$(basename "$url"); curl -fsSL --retry 5 -o "$f" "$url"
+          if command -v sha256sum >/dev/null; then echo "$sha  $f" | sha256sum -c -; else echo "$sha  $f" | shasum -a 256 -c -; fi
+      - name: Tests
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export PATH="$PWD/src-tauri/voice-libs:$PATH"; export HL_VOICE_MODELS="$(cygpath -w ~/voice-models)"; else export HL_VOICE_MODELS=~/voice-models; fi
+          cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "lock-${{ matrix.os }}", path: src-tauri/Cargo.lock }

@@ -1,7 +1,7 @@
 //! App settings shared by the shell (not by one feature): <app data>/settings.json holds
 //! "welcome seen", the screenshot capture settings (capture key, mark up after a device
 //! screenshot; changed through screenshot.rs commands) and the translate card's last language
-//! picks (translate.rs), the offline voice to text switch (voice.rs, Windows) and the AI translation
+//! picks (translate.rs), the voice to text switch, language and Chinese script (voice.rs) and the AI translation
 //! switch (ai.rs) and the changed global shortcuts (shortcuts.rs). Open at login is kept by the OS itself (tauri-plugin-autostart: a LaunchAgent
 //! on macOS, the HKCU Run key on Windows), so it is always read from there, never stored here.
 //! Commands are named "settings_<name>" and routed here by lib.rs.
@@ -28,9 +28,13 @@ struct Stored {
     /// Translate card: the language pair last picked by hand, per source script ("han",
     /// "latin"), e.g. {"han": "zh-Hans-en"}. Used by translate.rs.
     translate_picks: BTreeMap<String, String>,
-    /// Offline voice to text (voice.rs, Windows): the Notes mic records and transcribes in the app
-    /// instead of Windows Voice typing. Off by default.
+    /// Offline voice to text (voice.rs): the "Speak to type" shortcut, and the Notes mic writes in
+    /// the app instead of the computer's dictation. Off by default.
     offline_voice: bool,
+    /// The language spoken: "auto" or a code from voice/text.rs.
+    voice_language: String,
+    /// How Chinese is written: "traditional" or "simplified".
+    voice_script: String,
     /// AI translation (online, ai.rs): a second result from the company Claude gateway under the
     /// offline one. On by default.
     ai_translate: bool,
@@ -51,6 +55,8 @@ impl Default for Stored {
             markup_after_shot: !cfg!(target_os = "macos"),
             translate_picks: BTreeMap::new(),
             offline_voice: false,
+            voice_language: "auto".into(),
+            voice_script: "traditional".into(),
             ai_translate: true,
             shortcuts: BTreeMap::new(),
             copy_size: "medium".into(),
@@ -108,6 +114,12 @@ fn load(app: &AppHandle) -> Stored {
         }
         if let Some(v) = obj.get("offlineVoice").and_then(|v| v.as_bool()) {
             stored.offline_voice = v;
+        }
+        if let Some(v) = obj.get("voiceLanguage").and_then(|v| v.as_str()) {
+            stored.voice_language = v.to_string();
+        }
+        if let Some(v) = obj.get("voiceScript").and_then(|v| v.as_str()) {
+            stored.voice_script = v.to_string();
         }
         if let Some(v) = obj.get("aiTranslate").and_then(|v| v.as_bool()) {
             stored.ai_translate = v;
@@ -204,15 +216,29 @@ pub fn set_translate_pick(app: &AppHandle, script: &str, pair: &str) -> Result<(
     })
 }
 
-/// Offline voice to text on (Windows); read by voice.rs.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Offline voice to text on; read by voice.rs.
 pub fn offline_voice(app: &AppHandle) -> bool {
     load(app).offline_voice
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn set_offline_voice(app: &AppHandle, on: bool) -> Result<(), String> {
     update(app, |s| s.offline_voice = on)
+}
+
+pub fn voice_language(app: &AppHandle) -> String {
+    load(app).voice_language
+}
+
+pub fn set_voice_language(app: &AppHandle, code: &str) -> Result<(), String> {
+    update(app, |s| s.voice_language = code.to_string())
+}
+
+pub fn voice_script(app: &AppHandle) -> String {
+    load(app).voice_script
+}
+
+pub fn set_voice_script(app: &AppHandle, script: &str) -> Result<(), String> {
+    update(app, |s| s.voice_script = script.to_string())
 }
 
 /// AI translation on (the Settings switch); read by ai.rs.

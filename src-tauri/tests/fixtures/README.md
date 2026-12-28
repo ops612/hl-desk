@@ -1,0 +1,2 @@
+- `voice-en.wav`: made on a macos-latest CI runner with `say -v Samantha` ("Please remind me to call the supplier about the delivery on Friday."), 16 kHz mono 16-bit.
+- `voice-yue.wav`: one Cantonese sentence from Google's FLEURS dataset (yue_hant_hk, dev split), CC BY 4.0, https://huggingface.co/datasets/google/fleurs, converted to 16-bit.
