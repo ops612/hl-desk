@@ -7,7 +7,7 @@ jobs:
   e2e:
     runs-on: windows-latest
     timeout-minutes: 20
-    env: { GH_TOKEN: "${{ github.token }}", PYTHONUTF8: "1", BUILD: "52245564917" }
+    env: { GH_TOKEN: "${{ github.token }}", PYTHONUTF8: "1", BUILD: "52251353661" }
     steps:
       - uses: actions/checkout@v4
       - uses: LABSN/sound-ci-helpers@v1

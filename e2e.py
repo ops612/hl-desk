@@ -62,6 +62,10 @@ for k in range(3):
 clear(np); front(np); at = len(log()); listen(at); time.sleep(1.2); winsound.PlaySound("voice-en.wav", winsound.SND_FILENAME); time.sleep(0.4)
 b = bar(); u.SetCursorPos(b[3] - 62, (b[2] + b[4]) // 2); u.mouse_event(2, 0, 0, 0, 0); u.mouse_event(4, 0, 0, 0, 0); time.sleep(0.3); check("Done leaves notepad in front", u.GetForegroundWindow() == np)
 check("typed after Done", wait("speak: typed", 60, at)); time.sleep(0.5); got = text(np); check("English right in Notepad", "supplier about the delivery on Friday" in got, got)
+# 2b Simplified, language chosen by hand
+sf = DATA + "/settings.json"; st = json.load(open(sf, encoding="utf-8")); st.update(voiceScript="simplified", voiceLanguage="yue"); json.dump(st, open(sf, "w", encoding="utf-8"))
+clear(np); front(np); at = len(log()); listen(at); time.sleep(1); b = shot("2b-cantonese"); winsound.PlaySound("voice-yue.wav", winsound.SND_FILENAME); time.sleep(0.3); keys(*SPEAK); wait("speak: typed", 60, at); time.sleep(0.4)
+check("Simplified when chosen", text(np) == "如果你在冬季造访北极或南极地区，你会经历永夜，亦即太阳不会升到地平线以上。", text(np)); st.update(voiceScript="traditional", voiceLanguage="auto"); json.dump(st, open(sf, "w", encoding="utf-8"))
 # 3 Esc throws it away, and Esc works again afterwards
 clear(np); front(np); at = len(log()); listen(at); time.sleep(1); winsound.PlaySound("voice-en.wav", winsound.SND_FILENAME); keys(0x1B); check("Esc cancels", wait("speak: cancelled", 5, at)); time.sleep(1.5); check("nothing typed, bar gone", text(np) == "" and bar() is None, text(np))
 u.RegisterHotKey.argtypes = [W.HWND, C.c_int, W.UINT, W.UINT]; ok = u.RegisterHotKey(None, 77, 0, 0x1B); u.UnregisterHotKey(None, 77); check("Esc is free again", ok)
