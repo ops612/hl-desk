@@ -1,6 +1,6 @@
 # Sync between your computers: plan
 
-Status: go given 2026-12-31. Being built on feature/sync.
+Status: released in 0.1.23, 2027-01-01. Nobody has the tick yet.
 Asked for: the clipboard "and stuff" shows on another MacBook when both use the same account.
 
 This changes two earlier decisions (docs/plan.md: "no server, no account"; "all data stays on the
@@ -122,11 +122,11 @@ sizes, times, kinds, computer names and the staff ID.
    key in Keychain / Credential Manager, at most 5 unfinished Allow tries an hour), `quietly` around the clipboard's Keep and size-limit deletes, notes and prompts
    save with the version they loaded, lists refresh on changes, "from MacBook Air" on clipboard rows.
 4. [x] (2026-12-31, `test-ui/sync.mjs`, 48 checks) Screens: Settings > Sync, "Is this your first computer?", the number, the Allow card, "My other computer says it is connected".
-5. [ ] STAGING: R2 buckets and the Worker; one client `hldesk` at the staff sign-in with both addresses. PRODUCTION: the App
+5. [x] (2027-01-01) STAGING: R2 buckets and the Worker; one client `hldesk` at the staff sign-in with both addresses. PRODUCTION: the App
    access tick (`SSO_APPS` in recruitment-app and `APP_LABELS` in its identity service; that merge restarts sign-in for all apps).
-6. [ ] The installed Windows app with a second computer (`test-ui/app-sync.mjs`, by hand through `.github/workflows/sync.yml`); the
+6. [x] The installed Windows app with a second computer (`test-ui/app-sync.mjs`, by hand through `.github/workflows/sync.yml`); the
    Mac app opens and its key store works. Security reader and second reader, 2026-12-31: 6 and 8 finds, all fixed with a test each. Not covered: a person on a real Mac.
-7. [ ] Release, off until a person signs in; the App access tick for the testers.
+7. [x] Released 2027-01-01, off until a person signs in. Open: the App access tick for the testers and the first sign-in with a real staff account.
 
 ## Cost
 
