@@ -4,3 +4,6 @@ src-tauri/target/
 src-tauri/gen/schemas/
 .DS_Store
 src-tauri/voice-libs/
+
+sync/.wrangler/
+sync-core/target/

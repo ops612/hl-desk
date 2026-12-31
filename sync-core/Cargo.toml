@@ -1,0 +1,18 @@
+[package]
+name = "hldesk-sync-core"
+version = "0.1.0"
+edition = "2021"
+description = "HL Desk sync without a window or a network: keys, Allow, and merging the three stores (docs/sync-plan.md)"
+
+[lib]
+name = "sync_core"
+
+[dependencies]
+base64 = "0.22"
+# The same SQLite and ring as the app already has.
+rusqlite = { version = "0.41", features = ["bundled"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Keys that stay the same for one computer (ring makes only one-time ones).
+x25519-dalek = { version = "2", features = ["static_secrets"] }

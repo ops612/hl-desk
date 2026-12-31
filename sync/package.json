@@ -1,0 +1,13 @@
+{
+  "name": "hl-desk-sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker: relays locked (end-to-end encrypted) HL Desk changes between one person's computers",
+  "scripts": {
+    "test": "node --test test/sync.test.js",
+    "dev": "npx wrangler@4 dev --env staging",
+    "deploy:staging": "npx wrangler@4 deploy --env staging",
+    "deploy:production": "npx wrangler@4 deploy --env production"
+  }
+}
