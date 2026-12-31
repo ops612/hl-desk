@@ -34,16 +34,16 @@ const show = () => js(`window.__TAURI_INTERNALS__.invoke('shell_show_main')`);
 
 const ver = () => ps("(Get-Item $env:LOCALAPPDATA'\\HL Desk\\hl-desk.exe').VersionInfo.ProductVersion");
 try {
-  ok('starts at', ver(), '0.1.21'); await start();
+  ok('starts at', ver(), '0.1.22'); await start();
   let bar = ''; for (let i = 0; i < 90 && !/Restart/.test(bar); i++) { await sleep(1000); bar = await js(`[...document.querySelectorAll('[data-update-bar]')].filter((b) => !b.hidden).map((b) => b.innerText).join('|')`); }
   console.log('bar:', bar.replace(/\n/g, ' / ')); await shot('u1-bar');
   await js(`document.getElementById('welcome').hidden || document.getElementById('welcome-done').click(); 1`); await sleep(500); await shot('u1-bar');
   await js(`[...document.querySelectorAll('[data-update-bar] button')].find((b) => /Restart/.test(b.textContent)).click(); 1`).catch(() => {});
-  for (let i = 0; i < 60 && ver() !== '0.1.22'; i++) await sleep(1500);
-  await sleep(8000); ok('updated to', ver(), '0.1.22'); ok('runs again by itself', ps("(Get-Process hl-desk -ErrorAction SilentlyContinue | Measure-Object).Count"), '1');
+  for (let i = 0; i < 60 && ver() !== '0.1.23'; i++) await sleep(1500);
+  await sleep(8000); ok('updated to', ver(), '0.1.23'); ok('runs again by itself', ps("(Get-Process hl-desk -ErrorAction SilentlyContinue | Measure-Object).Count"), '1');
   const t = (await (await fetch('http://127.0.0.1:9333/json/list')).json()).find((p) => /localhost\/?(index\.html)?$/.test(p.url)); ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((o) => (ws.onopen = o));
   ws.onmessage = (e) => { const m = JSON.parse(e.data); const w = waiting.get(m.id); if (w) { waiting.delete(m.id); m.error ? w.b(new Error(m.error.message)) : w.o(m.result); } };
-  ok('says it was updated', await js(`document.getElementById('updated-line').innerText.includes('0.1.22')`)); await js(`[...document.querySelectorAll('#updated-line button')].find((b) => /new/i.test(b.textContent)).click(); 1`); await sleep(600);
-  ok("What's new shows Prompts", await js(`document.getElementById('welcome-list').innerText.includes('Save your prompts')`)); await shot('u2-new');
+  ok('says it was updated', await js(`document.getElementById('updated-line').innerText.includes('0.1.23')`)); await js(`[...document.querySelectorAll('#updated-line button')].find((b) => /new/i.test(b.textContent)).click(); 1`); await sleep(600);
+  ok("What's new shows Sync", await js(`document.getElementById('welcome-list').innerText.includes('Sync between your computers')`)); await shot('u2-new');
 } catch (e) { bad++; console.log('FAILED', e.stack); }
 console.log(`RESULT ${n - bad} of ${n}`); process.exit(bad ? 1 : 0);

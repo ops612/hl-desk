@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          gh release download v0.1.21 -R ops612/hl-desk-releases -p HL-Desk-setup.exe
+          gh release download v0.1.22 -R ops612/hl-desk-releases -p HL-Desk-setup.exe
           Start-Process .\HL-Desk-setup.exe -ArgumentList "/S" -Wait
           node upd.mjs
       - uses: actions/upload-artifact@v4
