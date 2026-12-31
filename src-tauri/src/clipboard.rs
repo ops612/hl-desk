@@ -38,6 +38,7 @@ use xcap::image::{
 };
 
 use crate::applog;
+use sync_core::store::{origins, quietly};
 
 const CHANGED_EVENT: &str = "clipboard://changed";
 const MAX_ITEM_BYTES: usize = 100 * 1024;
@@ -93,6 +94,9 @@ struct Item {
     /// Unix seconds.
     created_at: i64,
     pinned: bool,
+    /// Copied on another computer (sync): its name.
+    #[serde(default)]
+    from: Option<String>,
 }
 
 fn text_kind() -> String {
@@ -143,6 +147,7 @@ fn item_from_row(r: &Row) -> rusqlite::Result<Item> {
         missing: 0,
         created_at: r.get(8)?,
         pinned: r.get(9)?,
+        from: None,
     })
 }
 
@@ -255,7 +260,8 @@ fn delete_where(conn: &Connection, images: &Path, where_sql: &str, args: &[&dyn 
 /// Deletes unpinned items older than keep_hours, with their image files. Returns how many.
 fn delete_expired(conn: &Connection, images: &Path) -> usize {
     let cutoff = now() - keep_hours(conn) * 3600;
-    delete_where(conn, images, "pinned = 0 AND created_at < ?1", params![cutoff]).unwrap_or(0)
+    // Quietly: the Keep time is this computer's own, sync does not pass these deletes on.
+    quietly(conn, || delete_where(conn, images, "pinned = 0 AND created_at < ?1", params![cutoff])).unwrap_or(0)
 }
 
 /// True when the connection is a database file, not the in-memory fallback (which has no rows,
@@ -318,7 +324,7 @@ fn enforce_images_cap(conn: &Connection, images: &Path, cap: u64, keep_id: i64) 
         if pinned || id == keep_id {
             continue;
         }
-        if delete_where(conn, images, "id = ?1", params![id]).unwrap_or(0) > 0 {
+        if quietly(conn, || delete_where(conn, images, "id = ?1", params![id])).unwrap_or(0) > 0 {
             total = total.saturating_sub(size);
             deleted += 1;
         }
@@ -554,6 +560,29 @@ fn thumbnail_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String
     };
     let thumb = imageops::thumbnail(&image, w, h);
     png_bytes(thumb.as_raw(), w, h)
+}
+
+/// Files for an image that came from another computer (sync.rs): (picture, thumbnail).
+pub(crate) fn save_synced_image(app: &AppHandle, png: &[u8]) -> Result<(String, String), String> {
+    let (width, height) = png_dims(png).ok_or("not a PNG")?;
+    if png.len() > MAX_IMAGE_BYTES || too_many_pixels(width, height) {
+        return Err("the image is too large".into());
+    }
+    let rgba = xcap::image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
+    let thumb = thumbnail_png(rgba.as_raw(), rgba.width(), rgba.height())?;
+    let images = &app.state::<Clipboard>().images;
+    fs::create_dir_all(images).map_err(|e| e.to_string())?;
+    let stem = new_image_stem();
+    let (image_path, thumb_path) = (images.join(format!("{stem}.png")), images.join(format!("{stem}-thumb.png")));
+    fs::write(&image_path, png).and_then(|()| fs::write(&thumb_path, thumb)).map_err(|e| e.to_string())?;
+    Ok((image_path.to_string_lossy().into_owned(), thumb_path.to_string_lossy().into_owned()))
+}
+
+/// Removes an image file no row needs any more (sync.rs): only one of ours, in the images folder.
+pub(crate) fn delete_synced_image(app: &AppHandle, path: &str) {
+    let state = app.state::<Clipboard>();
+    let conn = state.db.lock().unwrap();
+    remove_image_files(&conn, &state.images, &[Some(path.to_string())]);
 }
 
 /// Stores a newly copied image as PNG plus thumbnail. Returns true when the list changed.
@@ -1245,6 +1274,10 @@ fn clipboard_list(
     for item in items.iter_mut().filter(|i| i.kind == "files") {
         item.missing = item.files.iter().filter(|p| !file_present(p)).count();
     }
+    let mut from = origins(&conn);
+    for item in &mut items {
+        item.from = from.remove(&item.id);
+    }
     Ok(items)
 }
 
@@ -1441,7 +1474,7 @@ fn clipboard_set_keep_hours(state: State<'_, Clipboard>, hours: i64) -> Result<V
         let removed = rows.collect::<Result<Vec<_>, _>>().map_err(err)?;
         removed
     };
-    tx.execute("DELETE FROM items WHERE pinned = 0 AND created_at < ?1", params![cutoff])
+    quietly(&tx, || tx.execute("DELETE FROM items WHERE pinned = 0 AND created_at < ?1", params![cutoff]))
         .map_err(err)?;
     tx.commit().map_err(err)?;
     applog::info(&format!(

@@ -23,6 +23,13 @@ export async function world() {
       return send({ issuer: w.issuer, authorization_endpoint: `${w.issuer}/auth`, token_endpoint: `${w.issuer}/token`, jwks_uri: `${w.issuer}/jwks` });
     }
     if (u.pathname === '/jwks') return send({ keys: [jwk] });
+    if (u.pathname === '/auth') {
+      // A real browser comes here: the person is signed in at once.
+      const q = u.searchParams, code = rnd(16);
+      codes.set(code, { challenge: q.get('code_challenge'), nonce: q.get('nonce'), redirect: q.get('redirect_uri') });
+      res.writeHead(302, { location: `${q.get('redirect_uri')}?code=${code}&state=${q.get('state')}` });
+      return res.end();
+    }
     if (u.pathname === '/token') {
       let text = '';
       req.on('data', (d) => (text += d));
@@ -30,12 +37,12 @@ export async function world() {
         const f = new URLSearchParams(text);
         const c = codes.get(f.get('code'));
         codes.delete(f.get('code'));
-        const basic = `Basic ${Buffer.from('hldesk-staging:secret').toString('base64')}`;
+        const basic = `Basic ${Buffer.from('hldesk:secret').toString('base64')}`;
         if (!c || req.headers.authorization !== basic || sha(f.get('code_verifier') || '') !== c.challenge || f.get('redirect_uri') !== c.redirect) return send({ error: 'invalid_grant' }, 400);
         const now = Math.floor(Date.now() / 1000);
         const part = (v) => Buffer.from(JSON.stringify(v)).toString('base64url');
         const head = part({ alg: 'RS256', kid: 'k1' });
-        const claims = part({ iss: w.issuer, aud: 'hldesk-staging', sub: w.person.sub, email: w.person.email, nonce: c.nonce, iat: now, exp: now + 300, ...w.twist });
+        const claims = part({ iss: w.issuer, aud: 'hldesk', sub: w.person.sub, email: w.person.email, nonce: c.nonce, iat: now, exp: now + 300, ...w.twist });
         send({ id_token: `${head}.${claims}.${createSign('RSA-SHA256').update(`${head}.${claims}`).sign(privateKey, 'base64url')}` });
       });
     }
@@ -47,7 +54,7 @@ export async function world() {
   const dir = mkdtempSync(join(tmpdir(), 'hl-sync-'));
   const port = 20000 + Math.floor(Math.random() * 20000);
   let out = '';
-  const dev = spawn(`npx wrangler@4 dev --env staging --local --port ${port} --persist-to "${dir}" --var ISSUER:${w.issuer} --var CLIENT_SECRET:secret --show-interactive-dev-session=false`, { shell: true, detached: process.platform !== 'win32' });
+  const dev = spawn(`npx wrangler@4 dev --env staging --local --port ${port} --inspector-port 0 --persist-to "${dir}" --var ISSUER:${w.issuer} --var CLIENT_SECRET:secret --show-interactive-dev-session=false`, { cwd: join(import.meta.dirname, '..'), shell: true, detached: process.platform !== 'win32' });
   dev.stdout.on('data', (d) => (out += d));
   dev.stderr.on('data', (d) => (out += d));
   w.url = `http://127.0.0.1:${port}`;

@@ -4,6 +4,9 @@ name = "hl-desk-sync-noenv"
 main = "src/index.js"
 account_id = "0fdba24d8068be906515a40e40666991"
 compatibility_date = "2026-10-01"
+workers_dev = true
+# One address per environment: the staff sign-in knows only that one.
+preview_urls = false
 
 [observability]
 enabled = true
@@ -18,7 +21,7 @@ name = "hl-desk-sync-staging"
 
 [env.staging.vars]
 ISSUER = "https://portal.hobbyland-group.com/auth"
-CLIENT_ID = "hldesk-staging"
+CLIENT_ID = "hldesk"
 
 [[env.staging.durable_objects.bindings]]
 name = "ACCOUNT"

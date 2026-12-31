@@ -1,6 +1,6 @@
 [package]
 name = "hl-desk"
-version = "0.1.22"
+version = "0.1.23"
 description = "HL Desk: clipboard history, screenshots and notes in the menu bar"
 edition = "2021"
 publish = false
@@ -53,6 +53,10 @@ cpal = "0.18"
 ferrous-opencc = "0.2.3"
 # Reads the test recordings (voice/engine.rs tests, and the --voice-test hook CI runs).
 hound = "3.5"
+
+# Sync between a person's computers (sync.rs); its key file's key is in Keychain / Credential Manager.
+hldesk-sync-core = { path = "../sync-core" }
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native"] }
 
 # macOS pasteboard access for the clipboard feature: changeCount polling and skipping
 # org.nspasteboard.ConcealedType (password managers). NSEvent, NSScreen, NSWindow: the translate

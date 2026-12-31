@@ -2,6 +2,7 @@
 // List (search, tag filters, rows: click copies) and editor (name, text, tags, autosave). The
 // rules for tags, search and order are in logic.ts; Rust (prompts.rs) stores.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { icon } from "../../icons";
 import { addTags, allTags, filterTags, isBlank, rowText, suggest, visible, type Prompt } from "./logic";
@@ -15,6 +16,8 @@ interface Draft {
   tags: string[];
   pinned: boolean;
   dirty: boolean;
+  /** As loaded or last saved: Rust sees by it that sync changed the prompt since. */
+  updatedAt: number;
 }
 
 const AUTOSAVE_MS = 400;
@@ -27,7 +30,8 @@ const mod = isMac ? "⌘" : "Ctrl+";
 
 const api = {
   list: () => invoke<Prompt[]>("prompts_list"),
-  save: (d: Draft) => invoke<number>("prompts_save", { id: d.id, name: d.name, body: d.body, tags: d.tags }),
+  save: (d: Draft) =>
+    invoke<{ id: number; updatedAt: number }>("prompts_save", { id: d.id, base: d.updatedAt, name: d.name, body: d.body, tags: d.tags }),
   pin: (id: number, pinned: boolean) => invoke<void>("prompts_pin", { id, pinned }),
   remove: (id: number) => invoke<void>("prompts_delete", { id }),
   copy: (id: number) => invoke<void>("prompts_copy", { id }),
@@ -409,7 +413,7 @@ export function mount(el: HTMLElement): void {
 
   /** A new prompt starts with the tags chosen as filters, so it shows in the list you came from. */
   function newPrompt(): void {
-    openEditor({ id: null, name: "", body: "", tags: [...chosen], pinned: false, dirty: false });
+    openEditor({ id: null, name: "", body: "", tags: [...chosen], pinned: false, dirty: false, updatedAt: 0 });
   }
 
   function renderPin(): void {
@@ -492,7 +496,10 @@ export function mount(el: HTMLElement): void {
       d.dirty = false;
       try {
         const isNew = d.id === null;
-        d.id = await api.save(d);
+        // Changed on another computer meanwhile: the text is now a prompt of its own.
+        const saved = await api.save(d);
+        d.id = saved.id;
+        d.updatedAt = saved.updatedAt;
         if (isNew && d.pinned) await api.pin(d.id, true);
         if (draft === d) status.textContent = "";
       } catch (e) {
@@ -661,6 +668,38 @@ export function mount(el: HTMLElement): void {
     resetList();
     if (!el.hidden) search.focus();
     void refresh();
+  });
+  // Sync changed prompts (src-tauri/src/sync.rs). The open one follows, unless something typed is
+  // not saved yet: then the next save keeps both.
+  void listen<{ rows: number[]; moved: [number, number][] }>("prompts://changed", (e) => {
+    const { rows, moved } = e.payload;
+    saveChain = saveChain.then(async () => {
+      const d = draft;
+      if (!d) return void refresh();
+      const to = moved.find(([from]) => from === d.id)?.[1];
+      if (to !== undefined) d.id = to;
+      else if (d.id === null || !rows.includes(d.id)) return;
+      const all = await api.list().catch(() => null);
+      if (!all || draft !== d || d.dirty) return;
+      const p = all.find((x) => x.id === d.id);
+      if (!p) {
+        // Deleted on another computer.
+        draft = null;
+        showView(false);
+        return void refresh();
+      }
+      const { selectionStart, selectionEnd, scrollTop } = bodyEl;
+      Object.assign(d, { ...p, dirty: false });
+      written = { name: p.name, body: p.body };
+      nameEl.value = p.name;
+      if (bodyEl.value !== p.body) {
+        bodyEl.value = p.body;
+        bodyEl.setSelectionRange(selectionStart, selectionEnd);
+        bodyEl.scrollTop = scrollTop;
+      }
+      renderTags();
+      renderPin();
+    });
   });
   // The filters are measured to fold them, which needs the tab to be showing.
   new MutationObserver(() => {

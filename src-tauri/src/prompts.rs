@@ -84,28 +84,37 @@ fn get(conn: &Connection, id: i64) -> rusqlite::Result<Option<Prompt>> {
         .optional()
 }
 
-/// Adds a prompt (id None) or changes one. Returns its id, or None when it no longer exists.
-fn save(
-    conn: &Connection,
-    id: Option<i64>,
-    name: &str,
-    body: &str,
-    tags: &[String],
-    now: i64,
-) -> rusqlite::Result<Option<i64>> {
+/// Where a prompt went: its own row, or a new one.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Saved {
+    id: i64,
+    updated_at: i64,
+}
+
+/// The prompt an editor has open: its id and the updated_at it loaded.
+type Base = Option<(i64, i64)>;
+
+/// Adds a prompt (no `base`) or changes one. When sync has changed or deleted it since it was
+/// loaded, nothing is written over and the text becomes a prompt of its own.
+fn save(conn: &Connection, base: Base, name: &str, body: &str, tags: &[String], now: i64) -> rusqlite::Result<Saved> {
     let tags = serde_json::to_string(tags).unwrap_or_else(|_| "[]".into());
-    let Some(id) = id else {
-        conn.execute(
-            "INSERT INTO prompts (name, body, tags_json, updated_at) VALUES (?1, ?2, ?3, ?4)",
-            params![name, body, tags, now],
+    if let Some((id, base)) = base {
+        // Never the same number twice, or the next save would not see a change in between.
+        let updated_at = now.max(base + 1);
+        let changed = conn.execute(
+            "UPDATE prompts SET name = ?1, body = ?2, tags_json = ?3, updated_at = ?4 WHERE id = ?5 AND updated_at = ?6",
+            params![name, body, tags, updated_at, id, base],
         )?;
-        return Ok(Some(conn.last_insert_rowid()));
-    };
-    let changed = conn.execute(
-        "UPDATE prompts SET name = ?1, body = ?2, tags_json = ?3, updated_at = ?4 WHERE id = ?5",
-        params![name, body, tags, now, id],
+        if changed > 0 {
+            return Ok(Saved { id, updated_at });
+        }
+    }
+    conn.execute(
+        "INSERT INTO prompts (name, body, tags_json, updated_at) VALUES (?1, ?2, ?3, ?4)",
+        params![name, body, tags, now],
     )?;
-    Ok((changed > 0).then_some(id))
+    Ok(Saved { id: conn.last_insert_rowid(), updated_at: now })
 }
 
 /// Pinning is not an edit: updated_at stays, so unpinning puts the prompt back where it was.
@@ -136,12 +145,12 @@ fn prompts_list(store: State<'_, Store>) -> Result<Vec<Prompt>, String> {
 fn prompts_save(
     store: State<'_, Store>,
     id: Option<i64>,
+    base: i64,
     name: String,
     body: String,
     tags: Vec<String>,
-) -> Result<i64, String> {
-    with_conn(&store, |conn| save(conn, id, &name, &body, &tags, now_ms()))?
-        .ok_or_else(|| "This prompt no longer exists.".into())
+) -> Result<Saved, String> {
+    with_conn(&store, |conn| save(conn, id.map(|id| (id, base)), &name, &body, &tags, now_ms()))
 }
 
 #[tauri::command]
@@ -191,7 +200,7 @@ mod tests {
     fn saves_and_reads_back_every_field() {
         let conn = db();
         let body = "Line one\n第二行 \"quoted\"\n";
-        let id = save(&conn, None, "回覆客人", body, &tags(&["email", "客人"]), 5).unwrap().unwrap();
+        let id = save(&conn, None, "回覆客人", body, &tags(&["email", "客人"]), 5).unwrap().id;
         let want = Prompt {
             id,
             name: "回覆客人".into(),
@@ -206,10 +215,10 @@ mod tests {
     #[test]
     fn an_edit_keeps_the_pin_and_a_pin_keeps_the_time() {
         let conn = db();
-        let id = save(&conn, None, "a", "b", &[], 1).unwrap().unwrap();
+        let id = save(&conn, None, "a", "b", &[], 1).unwrap().id;
         pin(&conn, id, true).unwrap();
         assert_eq!(get(&conn, id).unwrap().unwrap().updated_at, 1);
-        assert_eq!(save(&conn, Some(id), "a2", "b2", &tags(&["x"]), 9).unwrap(), Some(id));
+        assert_eq!(save(&conn, Some((id, 1)), "a2", "b2", &tags(&["x"]), 9).unwrap(), Saved { id, updated_at: 9 });
         let p = get(&conn, id).unwrap().unwrap();
         assert!(p.pinned);
         assert_eq!((p.name.as_str(), p.body.as_str(), p.tags, p.updated_at), ("a2", "b2", tags(&["x"]), 9));
@@ -217,13 +226,19 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_prompt_is_gone_and_cannot_be_saved() {
+    fn a_save_over_a_newer_version_becomes_a_prompt_of_its_own() {
         let conn = db();
-        let id = save(&conn, None, "a", "b", &[], 1).unwrap().unwrap();
-        delete(&conn, id).unwrap();
-        assert_eq!(get(&conn, id).unwrap(), None);
-        assert_eq!(save(&conn, Some(id), "a", "b", &[], 2).unwrap(), None);
-        assert!(list(&conn).unwrap().is_empty());
+        let id = save(&conn, None, "a", "b", &[], 1).unwrap().id;
+        // Another computer's edit came in.
+        conn.execute("UPDATE prompts SET body = 'theirs', updated_at = 4", []).unwrap();
+        let mine = save(&conn, Some((id, 1)), "a", "mine", &[], 5).unwrap();
+        assert_ne!(mine.id, id);
+        assert_eq!((get(&conn, id).unwrap().unwrap().body, get(&conn, mine.id).unwrap().unwrap().body), ("theirs".into(), "mine".into()));
+        // Deleted there while it is open here: the edit is kept.
+        delete(&conn, mine.id).unwrap();
+        assert_eq!(get(&conn, mine.id).unwrap(), None);
+        assert_eq!(save(&conn, Some((mine.id, 5)), "a", "mine", &[], 6).unwrap().updated_at, 6);
+        assert_eq!(list(&conn).unwrap().len(), 2);
     }
 
     #[test]

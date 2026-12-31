@@ -10,6 +10,7 @@ mod screenshot;
 mod settings;
 mod shortcuts;
 mod sign;
+mod sync;
 mod translate;
 mod translator;
 mod voice;
@@ -62,16 +63,21 @@ fn shell_open_url(url: String) -> Result<(), String> {
         return Err("This link is not allowed.".into());
     }
     applog::info(&format!("open url: {url}"));
-    #[cfg(target_os = "macos")]
-    let opened = std::process::Command::new("open").arg(&url).spawn();
-    #[cfg(target_os = "windows")]
-    let opened = std::process::Command::new("explorer.exe").arg(&url).spawn();
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let opened = std::process::Command::new("xdg-open").arg(&url).spawn();
-    opened.map(|_| ()).map_err(|e| {
+    open_in_browser(&url).map_err(|e| {
         applog::error(&format!("open url failed: {e}"));
-        e.to_string()
+        e
     })
+}
+
+/// Opens an address in the person's browser. The caller has checked it.
+pub(crate) fn open_in_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let opened = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let opened = std::process::Command::new("explorer.exe").arg(url).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let opened = std::process::Command::new("xdg-open").arg(url).spawn();
+    opened.map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Settings > Open-source notices: opens THIRD_PARTY_NOTICES.md (bundled as a resource,
@@ -188,10 +194,10 @@ fn tray_icon(app: &tauri::App) -> tauri::image::Image<'static> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Test hooks: compress files (compress.rs) or write down recordings (voice.rs) and exit, no
-    // window.
+    // Test hooks: compress files (compress.rs), write down recordings (voice.rs) or try the key
+    // store (sync.rs) and exit, no window.
     let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
-    if compress::cli_test(&args) || voice::cli_test(&args) {
+    if compress::cli_test(&args) || voice::cli_test(&args) || sync::cli_test(&args) {
         return;
     }
     // Each feature has its own command list; commands are named "<feature>_<name>"
@@ -200,6 +206,7 @@ pub fn run() {
     let screenshot_commands = screenshot::commands();
     let notes_commands = notes::commands();
     let prompts_commands = prompts::commands();
+    let sync_commands = sync::commands();
     let ocr_commands = ocr::commands();
     let settings_commands = settings::commands();
     let shortcuts_commands = shortcuts::commands();
@@ -255,6 +262,8 @@ pub fn run() {
                 notes_commands(invoke)
             } else if command.starts_with("prompts_") {
                 prompts_commands(invoke)
+            } else if command.starts_with("sync_") {
+                sync_commands(invoke)
             } else if command.starts_with("ocr_") {
                 ocr_commands(invoke)
             } else if command.starts_with("settings_") {
@@ -336,6 +345,8 @@ pub fn run() {
             notes::init(handle);
             prompts::init(handle);
             translate::init(handle);
+            // After the three stores: it opens their files.
+            sync::init(handle);
 
             // First run: open at login is turned on and the window opens with the welcome card.
             // Started at login (--hidden): tray icon only. Started by hand: show the window.

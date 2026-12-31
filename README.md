@@ -54,6 +54,7 @@ Each feature lives in its own files and touches nothing else:
 | Notes | `src/features/notes/` | `src-tauri/src/notes.rs` |
 | Prompts | `src/features/prompts/` | `src-tauri/src/prompts.rs` |
 | Sign PDF | `sign.html`, `src/sign/` (pdf.js shows pages, pdf-lib draws the items in) | `src-tauri/src/sign.rs` |
+| Sync (off until a person signs in) | `src/sync/` | `src-tauri/src/sync.rs`, the engine `sync-core/`, the service `sync/` (Cloudflare Worker), `docs/sync-plan.md` |
 | Voice to text | `speak.html`, `src/speak/` (the bar), `src/features/notes/voice-settings.ts` | `src-tauri/src/voice.rs`, `src-tauri/src/voice/` |
 | Translate (copy twice) | `translate.html`, `src/translate/`, `public/translate/` (Bergamot engine, MPL-2.0, see `THIRD_PARTY_NOTICES.md`) | `src-tauri/src/translate.rs` |
 

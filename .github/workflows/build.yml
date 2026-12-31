@@ -22,6 +22,8 @@ jobs:
       # with option_env!. Unset or empty (no secret yet): the app builds and hides the AI panel.
       HL_GATEWAY_URL: ${{ vars.HL_GATEWAY_URL }}
       HL_GATEWAY_TOKEN: ${{ secrets.HL_GATEWAY_TOKEN }}
+      # The sync service (src-tauri/src/sync.rs). Unset: the app builds without Sync in Settings.
+      HL_SYNC_URL: ${{ vars.HL_SYNC_URL }}
     steps:
       - uses: actions/checkout@v4
 
@@ -192,6 +194,8 @@ jobs:
       # with option_env!. Unset or empty (no secret yet): the app builds and hides the AI panel.
       HL_GATEWAY_URL: ${{ vars.HL_GATEWAY_URL }}
       HL_GATEWAY_TOKEN: ${{ secrets.HL_GATEWAY_TOKEN }}
+      # The sync service (src-tauri/src/sync.rs). Unset: the app builds without Sync in Settings.
+      HL_SYNC_URL: ${{ vars.HL_SYNC_URL }}
     steps:
       - uses: actions/checkout@v4
 

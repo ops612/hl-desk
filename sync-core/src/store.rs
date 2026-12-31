@@ -54,7 +54,8 @@ impl Kind {
     /// The columns whose change is worth sending.
     fn columns(self) -> &'static str {
         match self {
-            Kind::Clip => "text, created_at, pinned",
+            // image_path: a new image gets its file a moment after its row.
+            Kind::Clip => "text, created_at, pinned, image_path",
             Kind::Note => "body",
             Kind::Prompt => "name, body, tags_json, pinned",
         }
@@ -327,6 +328,13 @@ impl Store {
     pub fn waiting(&self) -> Result<bool> {
         self.conn
             .query_row("SELECT EXISTS (SELECT 1 FROM sync_map WHERE dirty > 0) OR EXISTS (SELECT 1 FROM sync_gone)", [], |r| r.get(0))
+            .map_err(err)
+    }
+
+    /// Changes with every unsent change, so a caller can wait until the typing stops. 0: nothing waits.
+    pub fn unsent(&self) -> Result<i64> {
+        self.conn
+            .query_row("SELECT (SELECT COALESCE(SUM(dirty), 0) FROM sync_map) + (SELECT COUNT(*) FROM sync_gone)", [], |r| r.get(0))
             .map_err(err)
     }
 
