@@ -197,7 +197,7 @@ export function mountSync(settings: HTMLElement, card: HTMLElement): void {
       card.replaceChildren(make("p", "update-title sync-title", "Sign in again to go on syncing"), lines, r);
       return;
     }
-    const done = !a && s.notice && ["connected", "wrong-number", "too-many-tries", "other-removed", "other-added", "removed", "signed-out"].includes(s.notice.code) ? s.notice : null;
+    const done = !a && s.notice && ["connected", "wrong-number", "too-many-tries", "other-removed", "other-added", "others-changed", "removed", "signed-out"].includes(s.notice.code) ? s.notice : null;
     card.hidden = !a && !done;
     if (card.hidden) return;
     const title = (text: string) => make("p", "update-title sync-title", text);

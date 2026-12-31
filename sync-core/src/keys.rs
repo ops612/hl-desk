@@ -163,6 +163,7 @@ impl Member {
         };
         let news = News { removed: names(&self.roster, &next), added: names(&next, &self.roster) };
         self.roster = next;
+        self.drop_strays();
         Ok(news)
     }
 
@@ -176,6 +177,13 @@ impl Member {
         next.computers.retain(|c| c.id != computer.id);
         next.computers.push(computer);
         Ok(next)
+    }
+
+    /// Only keys the roster names stay. Another computer can seal us any key; one that was planted
+    /// before its sender was removed must not open a roster later.
+    fn drop_strays(&mut self) {
+        let named = &self.roster.keys;
+        self.ring.retain(|id, _| named.iter().any(|k| k.id == *id));
     }
 
     // ---- Remove ----
@@ -204,6 +212,7 @@ impl Member {
             last.until = Some(head);
         }
         next.roster.keys.push(Span { id: id.clone(), until: None });
+        next.drop_strays();
         let pair = self.pair()?;
         let mut seals = BTreeMap::new();
         for c in next.roster.computers.iter().filter(|c| c.id != self.computer) {
@@ -288,6 +297,31 @@ mod tests {
         // And it cannot come back under the same id.
         let back = Computer { id: "c".into(), name: "Mac C".into(), public: b64(&pc.public) };
         assert!(a4.with(back).is_err());
+    }
+
+    #[test]
+    fn a_key_planted_before_the_removal_is_worth_nothing_after_it() {
+        let (a, mut b) = two();
+        let pc = Pair::new();
+        let mut a3 = a.clone();
+        a3.roster = a.with(Computer { id: "c".into(), name: "Mac C".into(), public: b64(&pc.public) }).unwrap();
+        b.take_roster(&a3.locked_roster(&a3.roster).unwrap(), a3.key_id(), 3).unwrap();
+        let c = Member::joined("c".into(), "Mac C".into(), &pc, a.ring.clone(), a3.roster.clone());
+        // C seals a key of its own to both (the roster it would need for it goes nowhere yet).
+        let (plant, mut later) = c.remove("nobody", 7).unwrap();
+        b.take_seal(&plant.key, "c", &plant.seals["b"]).unwrap();
+        a3.take_seal(&plant.key, "c", &plant.seals["a"]).unwrap();
+        let (r, mut a4) = a3.remove("c", 7).unwrap();
+        b.take_seal(&r.key, "a", &r.seals["b"]).unwrap();
+        b.take_roster(&r.roster, &r.key, r.version).unwrap();
+        later.roster = Roster { version: r.version + 1, ..b.roster.clone() };
+        later.roster.keys.last_mut().unwrap().until = Some(9);
+        later.roster.keys.push(Span { id: plant.key.clone(), until: None });
+        let evil = later.locked_roster(&later.roster).unwrap();
+        for m in [&mut a4, &mut b] {
+            assert!(m.take_seal(&plant.key, "c", &plant.seals[&m.computer]).is_err());
+            assert!(m.take_roster(&evil, &plant.key, r.version + 1).is_err());
+        }
     }
 
     #[test]

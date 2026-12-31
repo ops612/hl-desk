@@ -479,6 +479,7 @@ impl Store {
     pub fn unknown(&mut self, o: &Outgoing) -> Result<()> {
         self.write(|tx| {
             if o.content.is_none() {
+                over(tx, &o.item, o.ver)?;
                 tx.execute("DELETE FROM sync_gone WHERE item = ?1", [&o.item])?;
             } else {
                 tx.execute("UPDATE sync_map SET item = ?2, ver = 0, change = NULL, sent = NULL, state = NULL, stored = 0 WHERE item = ?1",
@@ -501,7 +502,7 @@ impl Store {
                 Apply { tx, kind, name: &name, now_ms, done: &mut done }.one(i)?;
             }
             if let Some(p) = position {
-                tx.execute("UPDATE sync_state SET position = ?1", [p])?;
+                tx.execute("UPDATE sync_state SET position = MAX(position, ?1)", [p])?;
             }
             tx.execute("UPDATE sync_state SET quiet = 0", [])?;
             Ok(done)

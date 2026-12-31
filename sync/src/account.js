@@ -19,6 +19,8 @@ const MAX_ITEMS = 20_000;
 const MAX_ITEM_BYTES = 200_000_000;
 /** Longest locked body (base64url): a SQLite row here holds 2 MB. */
 const MAX_BODY = 1_500_000;
+/** A delete is an empty body, locked. */
+const MAX_DELETE = 100;
 const MAX_REQUEST = 4_000_000;
 const PAGE_BYTES = 2_000_000;
 export const MAX_PICTURE = 12 * 1024 * 1024;
@@ -33,6 +35,8 @@ const SCHEMA = [
      ver INTEGER NOT NULL, key TEXT NOT NULL, change TEXT NOT NULL, deleted INTEGER NOT NULL,
      expires INTEGER, picture TEXT, body TEXT NOT NULL, size INTEGER NOT NULL)`,
   'CREATE UNIQUE INDEX IF NOT EXISTS items_seq ON items (seq)',
+  // The totals are read from this, not from the rows with their bodies.
+  'CREATE INDEX IF NOT EXISTS items_size ON items (size)',
   'CREATE INDEX IF NOT EXISTS items_expires ON items (expires) WHERE expires IS NOT NULL',
   // ready: 0 while it is on its way to R2; it counts for the limit from the start.
   'CREATE TABLE IF NOT EXISTS pictures (id TEXT PRIMARY KEY, size INTEGER NOT NULL, at INTEGER NOT NULL, ready INTEGER NOT NULL)',
@@ -354,7 +358,8 @@ export class Account extends DurableObject {
     if (b.key !== this.get('key')) throw new Refused(409, 'old-key');
     const before = this.head();
     const dropped = [];
-    const answers = this.ctx.storage.transactionSync(() => b.items.map((i) => this.#take(i, b.key, dropped)));
+    const room = this.row('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items');
+    const answers = this.ctx.storage.transactionSync(() => b.items.map((i) => this.#take(i, b.key, dropped, room)));
     if (dropped.length) await this.#dropPictures(this.get('account'), dropped);
     if (this.head() !== before) {
       this.#tell(me.id);
@@ -363,22 +368,25 @@ export class Account extends DurableObject {
     return { answers };
   }
 
-  #take(i, key, dropped) {
+  #take(i, key, dropped, room) {
     const id = b64(i.id, 22);
     const change = b64(i.change, 22);
     if (!KINDS.includes(i.kind) || !Number.isInteger(i.ver) || i.ver < 1) throw new Refused(400, 'bad-request');
-    const text = b64(i.body, 16, MAX_BODY);
     const deleted = i.deleted === true;
+    const text = b64(i.body, 16, deleted ? MAX_DELETE : MAX_BODY);
     const picture = i.picture == null || deleted ? null : b64(i.picture, 22);
     const had = this.row('SELECT * FROM items WHERE id = ?', id);
     // Sent again after a cut connection: the same answer as the first time.
     if (had && had.change === change) return { seq: had.seq };
     if (had && had.kind !== i.kind) throw new Refused(400, 'bad-request');
+    // Nothing to delete, nothing to keep.
+    if (!had && deleted) return { conflict: null };
     if (i.ver !== (had?.ver ?? 0) + 1) return { conflict: had ? this.#view(had) : null };
     if (picture && !this.row('SELECT 1 FROM pictures WHERE id = ? AND ready = 1', picture)) return { missing: 'picture' };
-    const all = this.row('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items');
+    const [n, bytes] = [room.n + (had ? 0 : 1), room.bytes - (had?.size ?? 0) + text.length];
     // A delete always goes through: it makes room.
-    if (!deleted && ((!had && all.n >= MAX_ITEMS) || all.bytes - (had?.size ?? 0) + text.length > MAX_ITEM_BYTES)) return { full: true };
+    if (!deleted && (n > MAX_ITEMS || bytes > MAX_ITEM_BYTES)) return { full: true };
+    [room.n, room.bytes] = [n, bytes];
     const now = Date.now();
     let expires = null;
     if (i.kind === 'clip') {
@@ -414,7 +422,7 @@ export class Account extends DurableObject {
     if (!bytes.byteLength || bytes.byteLength > MAX_PICTURE) throw new Refused(413, 'too-large');
     const had = this.row('SELECT ready FROM pictures WHERE id = ?', id);
     if (had?.ready) return json({ ok: true });
-    if (!had && this.row('SELECT COALESCE(SUM(size), 0) AS n FROM pictures').n + bytes.byteLength > MAX_PICTURES) throw new Refused(507, 'full');
+    if (this.row('SELECT COALESCE(SUM(size), 0) AS n FROM pictures WHERE id <> ?', id).n + bytes.byteLength > MAX_PICTURES) throw new Refused(507, 'full');
     // Its room is taken before the upload, so many at once cannot pass the limit.
     this.sql.exec('INSERT OR REPLACE INTO pictures VALUES (?, ?, ?, 0)', id, bytes.byteLength, Date.now());
     await this.#schedule();

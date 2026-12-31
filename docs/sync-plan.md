@@ -91,6 +91,10 @@ A picture is stored apart, encrypted; its hash is inside the item.
 key ends; the service takes it only if nothing changed meanwhile, drops the token and closes the
 connection. Changes under an old key are refused; the app encrypts them again. The others show "X was removed".
 
+**A computer's place.** A computer that signs in again keeps its place only with its last token; an id alone gives
+nothing. The key list only ever grows: an ended key never comes back into use. The list in Settings is drawn from the
+locked roster, not from the service. One sign-in or click is one try to be let in.
+
 **Start again** (no other computer left): needs a sign-in from the last 10 minutes, makes a new account id and empties
 the service. Every request names the account id; other computers then stop and ask to be allowed again. They
 never read an empty service as "everything was deleted".
@@ -102,6 +106,9 @@ saves with the version it loaded; if the note changed meanwhile, its text become
 text on two computers is joined, not doubled. Sign-out removes the keys and stops the triggers but keeps the map,
 so signing in again does not double anything.
 
+**What a removed computer and a dishonest service can do together:** change items they already knew for a computer that was
+offline since before the Remove, until it has caught up.
+
 **What the service can still do:** hold back or delay changes, show a newly added computer an old state, and see
 sizes, times, kinds, computer names and the staff ID.
 
@@ -111,13 +118,14 @@ sizes, times, kinds, computer names and the staff ID.
 2. [x] Engine `sync-core/` (Rust, no window, no network): locking, keys, Allow, merging. 30 tests, among them 750 random
    lives of three computers with the line cut anywhere (2026-12-31). Run it with Docker, no Rust needed here:
    `docker run --rm -v "C:/Claude/desktop/hl-desk/sync-core:/w" -v hl-cargo:/usr/local/cargo/registry -v hl-target:/target -e CARGO_TARGET_DIR=/target -w /w rust:1 cargo test`
-3. [ ] App: `src-tauri/src/sync.rs` (thread with its own connections, HTTP and WebSocket, sign-in on 127.0.0.1, key file with its
+3. [x] (2026-12-31) App: `src-tauri/src/sync.rs` (thread with its own connections, HTTP and WebSocket, sign-in on 127.0.0.1, key file with its
    key in Keychain / Credential Manager, at most 5 unfinished Allow tries an hour), `quietly` around the clipboard's Keep and size-limit deletes, notes and prompts
    save with the version they loaded, lists refresh on changes, "from MacBook Air" on clipboard rows.
-4. [ ] Screens: Settings > Sync, "Is this your first computer?", the number, the Allow card, "My other computer says it is connected".
+4. [x] (2026-12-31, `test-ui/sync.mjs`, 48 checks) Screens: Settings > Sync, "Is this your first computer?", the number, the Allow card, "My other computer says it is connected".
 5. [ ] STAGING: R2 buckets and the Worker; one client `hldesk` at the staff sign-in with both addresses. PRODUCTION: the App
    access tick (`SSO_APPS` in recruitment-app and `APP_LABELS` in its identity service; that merge restarts sign-in for all apps).
-6. [ ] Two installed apps on two machines, Windows and Mac, with the network cut; security review of the code.
+6. [ ] The installed Windows app with a second computer (`test-ui/app-sync.mjs`, by hand through `.github/workflows/sync.yml`); the
+   Mac app opens and its key store works. Security reader and second reader, 2026-12-31: 6 and 8 finds, all fixed with a test each. Not covered: a person on a real Mac.
 7. [ ] Release, off until a person signs in; the App access tick for the testers.
 
 ## Cost

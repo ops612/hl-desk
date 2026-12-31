@@ -40,6 +40,8 @@ export function noticeText(notice: { code: string; name: string }): { text: stri
       return good(`${name} now syncs with your computers. Not yours? Remove it in Settings > Sync.`);
     case "other-removed":
       return good(`${name} was removed from sync.`);
+    case "others-changed":
+      return good(`Your computers changed: ${name}. Something wrong? Look in Settings > Sync.`);
     case "no-connection":
       return bad("Sync can't be reached. Check your internet and try again.");
     case "sign-in-stopped":

@@ -177,6 +177,11 @@ fn picture_tie<'a>(member: &'a Member, p: &'a Picture) -> [&'a [u8]; 4] {
     [b"picture", member.account().as_bytes(), p.key.as_bytes(), p.id.as_bytes()]
 }
 
+/// Whether the service gave it a number after everything this store has taken in.
+fn is_new(w: &Wire, position: i64) -> bool {
+    i64::try_from(w.seq).is_ok_and(|seq| seq > position)
+}
+
 /// Opens a page of items and gets the pictures that are missing here.
 fn receive(service: &mut dyn Service, member: &Member, store: &Store, files: &dyn Files, wires: &[Wire], now_ms: i64, done: &mut Done) -> Result<Vec<Incoming>, Fail> {
     let mut out = vec![];
@@ -226,7 +231,7 @@ pub fn sync(service: &mut dyn Service, member: &Member, store: &mut Store, files
         }
         // The number decides whether an old key was still good, so it must be a new one.
         page.items.retain(|w| {
-            let new = w.seq > position as u64;
+            let new = is_new(w, position);
             if !new {
                 done.refused.push(format!("{}: an old number", w.id));
             }
@@ -319,6 +324,9 @@ pub fn sync(service: &mut dyn Service, member: &Member, store: &mut Store, files
             }
             match answer {
                 Answer::Taken => store.taken(o)?,
+                Answer::Conflict(Some(theirs)) if theirs.id == o.item && !is_new(&theirs, store.position()?) => {
+                    done.refused.push(format!("{}: an old number", theirs.id));
+                }
                 Answer::Conflict(Some(theirs)) if theirs.id == o.item => {
                     let items = receive(service, member, store, files, &[*theirs], now_ms, done)?;
                     let applied = store.apply(&items, None, now_ms)?;

@@ -269,6 +269,15 @@ test('items: bad ones refuse the whole request and store nothing', async () => {
   eq((await a.call('GET', 'state')).head, 1);
 });
 
+test('items: a delete cannot fill the store', async () => {
+  const a = await w.first('Mac A');
+  eq((await w.push(a, w.item({ deleted: true, body: rnd(20) }))).answers, [{ conflict: null }]);
+  const i = w.item();
+  await w.push(a, i);
+  eq((await w.push(a, { ...i, ver: 2, change: id(), deleted: true, body: 'x'.repeat(101) })).status, 400);
+  eq((await a.call('GET', 'state')).head, 1);
+});
+
 test('pictures: stored apart, named by the item, gone with it', async () => {
   const a = await w.first('Mac A');
   const pic = id();

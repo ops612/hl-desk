@@ -86,6 +86,9 @@ impl Service for Line {
                     if had.is_some_and(|h| h.change == i.change) {
                         return Answer::Taken;
                     }
+                    if had.is_none() && i.deleted {
+                        return Answer::Conflict(None);
+                    }
                     if i.ver != had.map_or(0, |h| h.ver) + 1 {
                         return Answer::Conflict(had.cloned().map(Box::new));
                     }
@@ -522,7 +525,7 @@ fn a_service_that_offers_an_old_version_or_bends_an_item_changes_nothing() {
     all[0].edit(row, "two");
     settle_all(&mut all);
     let good = cloud.borrow().items[&old.id].clone();
-    for bent in [
+    for (n, bent) in [
         // Yesterday's version as something new.
         Wire { seq: 9, ..old.clone() },
         // Its text under a higher version, another id or as a delete.
@@ -530,12 +533,11 @@ fn a_service_that_offers_an_old_version_or_bends_an_item_changes_nothing() {
         Wire { seq: 9, id: new_id(), ..good.clone() },
         Wire { seq: 9, ver: 9, deleted: true, ..good.clone() },
         Wire { seq: 9, ver: 3, body: old.body.clone(), ..good.clone() },
-    ] {
+    ].into_iter().enumerate() {
         let mut c = cloud.borrow_mut();
-        c.head = 9;
-        c.items = BTreeMap::from([(bent.id.clone(), bent)]);
+        c.head = 9 + n as u64;
+        c.items = BTreeMap::from([(bent.id.clone(), Wire { seq: 9 + n as u64, ..bent })]);
         drop(c);
-        all[1].store.apply(&[], Some(2), NOW).unwrap();
         let (r, done) = all[1].sync();
         r.unwrap();
         assert_eq!((all[1].list(), done.refused.len()), (vec!["two".to_string()], 1), "{:?}", done.refused);
@@ -561,6 +563,58 @@ fn a_deleted_note_does_not_come_back_in_an_old_version() {
         r.unwrap();
         assert_eq!((m.list().len(), done.refused.len()), (0, 1));
     }
+}
+
+/// The service says "never heard of it" to a delete, then brings the note back.
+#[test]
+fn a_delete_the_service_denies_holds_all_the_same() {
+    let mut all = macs(1, Kind::Note, 0, 1);
+    let row = all[0].add("one");
+    all[0].settle();
+    let cloud = all[0].line.cloud.clone();
+    let old = cloud.borrow().items.values().next().unwrap().clone();
+    cloud.borrow_mut().items.clear();
+    all[0].delete(row);
+    all[0].settle();
+    {
+        let mut c = cloud.borrow_mut();
+        c.head = 9;
+        c.items = BTreeMap::from([(old.id.clone(), Wire { seq: 9, ..old })]);
+    }
+    all[0].settle();
+    assert!(all[0].list().is_empty());
+}
+
+#[test]
+fn an_answer_with_an_old_or_a_giant_number_changes_nothing() {
+    /// Answers every push with the same item, and every question with the same pages in turn.
+    struct Liar(Vec<Page>, Wire);
+    impl Service for Liar {
+        fn changes(&mut self, _: Kind, since: i64) -> Result<Page, Fail> { Ok(if self.0.is_empty() { Page { items: vec![], more: false, next: since } } else { self.0.remove(0) }) }
+        fn push(&mut self, _: &str, i: &[Wire]) -> Result<Vec<Answer>, Fail> { Ok(i.iter().map(|_| Answer::Conflict(Some(Box::new(self.1.clone())))).collect()) }
+        fn put_picture(&mut self, _: &str, _: Vec<u8>) -> Result<(), Fail> { Err(Fail::Moved) }
+        fn get_picture(&mut self, _: &str) -> Result<Option<Vec<u8>>, Fail> { Ok(None) }
+    }
+    // The removed computer writes a new version of a note it knows, with the old key.
+    let mut all = macs(2, Kind::Note, 0, 1);
+    let row = all[0].add("one");
+    settle_all(&mut all);
+    all[1].edit(all[1].texts()[0].0, "forged");
+    all[1].settle();
+    let cloud = all[0].line.cloud.clone();
+    let forged = cloud.borrow().items.values().next().unwrap().clone();
+    let (_, member) = all[0].member.remove("id-1", 1).unwrap();
+    all[0].member = member;
+    all[0].edit(row, "mine");
+    let m = &mut all[0];
+    let mut done = Done::default();
+    sync(&mut Liar(vec![], Wire { seq: 1, ..forged.clone() }), &m.member, &mut m.store, &m.disk, NOW, &mut done).unwrap();
+    assert_eq!((m.list(), done.refused.is_empty()), (vec!["mine".to_string()], false));
+    // A number beyond counting must not turn the position back.
+    let before = m.store.position().unwrap();
+    let giant = Page { items: vec![Wire { seq: (1 << 63) + 5, ..forged.clone() }, Wire { seq: 50, key: "unknown".into(), ..forged.clone() }], more: false, next: before };
+    assert_eq!(sync(&mut Liar(vec![giant], forged), &m.member, &mut m.store, &m.disk, NOW, &mut done), Err(Fail::Moved));
+    assert!(m.store.position().unwrap() >= before);
 }
 
 #[test]

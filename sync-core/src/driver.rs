@@ -238,6 +238,14 @@ pub fn start(s: Setup) -> Result<Handle, String> {
     Ok(handle)
 }
 
+/// The service trims a name (emoji, length) and both sides must hash the same one; but it may not
+/// give this computer another name.
+fn same_name(theirs: &str, ours: &str) -> bool {
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let (theirs, ours) = (plain(theirs), plain(ours));
+    ours.starts_with(&theirs) && theirs.is_empty() == ours.is_empty()
+}
+
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
@@ -484,7 +492,8 @@ impl Driver {
                 match r {
                     Ok([token, email, name]) => {
                         let before = self.saved.person();
-                        (self.saved.token, self.saved.email, self.saved.name) = (token, email, name);
+                        (self.saved.token, self.saved.email) = (token, email);
+                        self.saved.name = if same_name(&name, &self.s.name) { name } else { self.s.name.clone() };
                         self.may_ask = true;
                         // Another person on this computer: not their keys.
                         if !before.is_empty() && before != self.saved.person() {
@@ -892,10 +901,12 @@ impl Driver {
         if (m.roster.version, m.key_id().to_string()) != before {
             self.save()?;
         }
-        if let Some(name) = news.removed.first() {
-            self.notice("other-removed", name);
-        } else if let Some(name) = news.added.first() {
-            self.notice("other-added", name);
+        let (removed, added) = (news.removed.join(", "), news.added.join(", "));
+        match (removed.is_empty(), added.is_empty()) {
+            (true, true) => {}
+            (false, true) => self.notice("other-removed", &removed),
+            (true, false) => self.notice("other-added", &added),
+            (false, false) => self.notice("others-changed", &format!("{removed} was removed, {added} was added")),
         }
         Ok(true)
     }
@@ -1041,4 +1052,14 @@ fn wait_for_code(listener: &TcpListener, login: &str, go_on: impl Fn() -> bool) 
         }
     }
     Err("sign-in-stopped".into())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_name_may_be_trimmed_but_not_changed() {
+        use super::same_name;
+        assert!(same_name("Ann's Mac", "Ann's  Mac \u{1F469}\u{200D}\u{1F4BB}") && same_name("Long na", "Long name"));
+        assert!(!same_name("Bob's Mac", "Ann's Mac") && !same_name("", "Ann's Mac"));
+    }
 }
