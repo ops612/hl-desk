@@ -543,6 +543,49 @@ fn a_service_that_offers_an_old_version_or_bends_an_item_changes_nothing() {
 }
 
 #[test]
+fn a_deleted_note_does_not_come_back_in_an_old_version() {
+    let mut all = macs(2, Kind::Note, 0, 1);
+    let row = all[0].add("one");
+    settle_all(&mut all);
+    let cloud = all[0].line.cloud.clone();
+    let old = cloud.borrow().items.values().next().unwrap().clone();
+    all[0].delete(row);
+    settle_all(&mut all);
+    {
+        let mut c = cloud.borrow_mut();
+        c.head = 9;
+        c.items = BTreeMap::from([(old.id.clone(), Wire { seq: 9, ..old })]);
+    }
+    for m in &mut all {
+        let (r, done) = m.sync();
+        r.unwrap();
+        assert_eq!((m.list().len(), done.refused.len()), (0, 1));
+    }
+}
+
+#[test]
+fn an_old_number_or_a_step_back_is_refused() {
+    let mut all = macs(2, Kind::Note, 0, 1);
+    all[0].add("one");
+    settle_all(&mut all);
+    // The pretend service answers whatever is asked: an item with a number passed long ago.
+    struct Liar(Page);
+    impl Service for Liar {
+        fn changes(&mut self, _: Kind, _: i64) -> Result<Page, Fail> { Ok(self.0.clone()) }
+        fn push(&mut self, _: &str, _: &[Wire]) -> Result<Vec<Answer>, Fail> { Err(Fail::Moved) }
+        fn put_picture(&mut self, _: &str, _: Vec<u8>) -> Result<(), Fail> { Err(Fail::Moved) }
+        fn get_picture(&mut self, _: &str) -> Result<Option<Vec<u8>>, Fail> { Ok(None) }
+    }
+    let item = all[0].line.cloud.borrow().items.values().next().unwrap().clone();
+    let m = &mut all[1];
+    let mut done = Done::default();
+    sync(&mut Liar(Page { items: vec![item], more: false, next: 5 }), &m.member, &mut m.store, &m.disk, NOW, &mut done).unwrap();
+    assert_eq!(done.refused.len(), 1);
+    let back = sync(&mut Liar(Page { items: vec![], more: false, next: 2 }), &m.member, &mut m.store, &m.disk, NOW, &mut done);
+    assert!(matches!(back, Err(Fail::Offline(_))));
+}
+
+#[test]
 fn after_a_removal_the_old_key_is_not_taken_any_more() {
     let mut all = macs(3, Kind::Note, 0, 1);
     all[0].add("before");
@@ -579,9 +622,75 @@ fn a_text_too_long_stays_here_and_stops_nothing() {
     let mut all = macs(2, Kind::Note, 0, 1);
     all[0].add(&"x".repeat(2_000_000));
     all[0].add("short");
-    let done = all[0].settle();
+    all[0].settle();
     all[1].settle();
-    assert_eq!((done.too_long, all[1].list()), (1, vec!["short".into()]));
+    assert_eq!((all[0].store.held().unwrap(), all[1].list()), ((1, 0), vec!["short".into()]));
+
+    // One that grew too long is not overwritten by an edit or a delete from the other side.
+    for delete in [false, true] {
+        let mut all = macs(2, Kind::Note, 0, 1);
+        let row = all[0].add("one");
+        settle_all(&mut all);
+        let long = "y".repeat(2_000_000);
+        all[0].edit(row, &long);
+        all[0].settle();
+        let there = all[1].texts()[0].0;
+        if delete { all[1].delete(there) } else { all[1].edit(there, "two") }
+        settle_all(&mut all);
+        assert!(all[0].list().iter().any(|t| t.contains(&long)), "delete: {delete}");
+        assert_eq!(all[1].list(), if delete { vec![] } else { vec!["two".to_string()] });
+        // Short again, it goes out.
+        let row = all[0].texts().iter().find(|t| t.1.contains("yyy")).unwrap().0;
+        all[0].edit(row, "short again");
+        settle_all(&mut all);
+        assert!(all[1].list().contains(&"short again".to_string()));
+        assert_eq!(all[0].store.held().unwrap(), (0, 0));
+    }
+}
+
+#[test]
+fn a_lock_while_deleting_quietly_leaves_no_open_transaction() {
+    let mut all = macs(1, Kind::Clip, 0, 1);
+    let m = &mut all[0];
+    m.add("a");
+    m.app.busy_timeout(std::time::Duration::from_millis(20)).unwrap();
+    let other = Connection::open(m.disk.0.join(Kind::Clip.file())).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(quietly(&m.app, || m.app.execute("DELETE FROM items", [])).is_err());
+    other.execute_batch("COMMIT").unwrap();
+    assert!(m.app.is_autocommit());
+    m.add("b");
+    assert_eq!(other.query_row("SELECT COUNT(*) FROM items", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+}
+
+#[test]
+fn a_cut_among_pictures_keeps_those_that_came() {
+    let mut all = macs(2, Kind::Clip, 0, 1);
+    for i in 0..10 {
+        let (path, _) = all[0].disk.save(&[i; 100]).unwrap();
+        all[0].app.execute("INSERT INTO items (kind, text, image_path, thumb_path, width, height, created_at) VALUES ('image', '', ?1, ?1, 4, 3, ?2)", params![path, NOW / 1000 - i64::from(i)]).unwrap();
+    }
+    all[0].settle();
+    all[1].line.cut = 30;
+    let mut tries = 0;
+    while all[1].sync().0.is_err() {
+        tries += 1;
+        assert!(tries < 60);
+    }
+    let files = std::fs::read_dir(&all[1].disk.0).unwrap().filter(|f| f.as_ref().unwrap().path().extension().is_none()).count();
+    // One file per image (the test's thumbnail is the same file), none left over from the cuts.
+    assert_eq!((all[1].list().len(), files), (10, 10));
+}
+
+#[test]
+fn a_pin_elsewhere_does_not_change_where_a_copy_came_from() {
+    let mut all = macs(2, Kind::Clip, 0, 1);
+    all[0].add("a");
+    settle_all(&mut all);
+    all[1].pin(all[1].texts()[0].0, true);
+    settle_all(&mut all);
+    assert!(sync_core::store::origins(&all[0].app).is_empty());
+    assert_eq!(sync_core::store::origins(&all[1].app).into_values().collect::<Vec<_>>(), ["Mac 0"]);
 }
 
 #[test]

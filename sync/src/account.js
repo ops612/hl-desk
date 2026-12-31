@@ -16,6 +16,7 @@ const PAIR_MS = 10 * 60_000;
 const CLIP_MAX_MS = 31 * DAY;
 const MAX_COMPUTERS = 10;
 const MAX_ITEMS = 20_000;
+const MAX_ITEM_BYTES = 200_000_000;
 /** Longest locked body (base64url): a SQLite row here holds 2 MB. */
 const MAX_BODY = 1_500_000;
 const MAX_REQUEST = 4_000_000;
@@ -30,10 +31,11 @@ const SCHEMA = [
      member INTEGER NOT NULL DEFAULT 0, signed_in INTEGER NOT NULL, seen INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, kind TEXT NOT NULL,
      ver INTEGER NOT NULL, key TEXT NOT NULL, change TEXT NOT NULL, deleted INTEGER NOT NULL,
-     expires INTEGER, picture TEXT, body TEXT NOT NULL)`,
+     expires INTEGER, picture TEXT, body TEXT NOT NULL, size INTEGER NOT NULL)`,
   'CREATE UNIQUE INDEX IF NOT EXISTS items_seq ON items (seq)',
   'CREATE INDEX IF NOT EXISTS items_expires ON items (expires) WHERE expires IS NOT NULL',
-  'CREATE TABLE IF NOT EXISTS pictures (id TEXT PRIMARY KEY, size INTEGER NOT NULL, at INTEGER NOT NULL)',
+  // ready: 0 while it is on its way to R2; it counts for the limit from the start.
+  'CREATE TABLE IF NOT EXISTS pictures (id TEXT PRIMARY KEY, size INTEGER NOT NULL, at INTEGER NOT NULL, ready INTEGER NOT NULL)',
   `CREATE TABLE IF NOT EXISTS seals (computer TEXT NOT NULL, key TEXT NOT NULL, sender TEXT NOT NULL,
      body TEXT NOT NULL, PRIMARY KEY (computer, key))`,
   // Allow, one row per computer that asks.
@@ -45,7 +47,14 @@ export class Account extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    // Tables come with the first sign-in: a made-up token must not leave anything behind.
+    this.known = this.row("SELECT 1 FROM sqlite_master WHERE name = 'computers'") !== undefined;
+    if (this.known) this.#tables();
+  }
+
+  #tables() {
     for (const s of SCHEMA) this.sql.exec(s);
+    this.known = true;
   }
 
   // ---- small storage helpers ----
@@ -78,12 +87,17 @@ export class Account extends DurableObject {
 
   // ---- sign-in (called by index.js after the staff sign-in) ----
 
-  /** Gives a computer its token. A computer that is already in stays in. */
-  async enter({ sub, email, device, name, token }) {
+  /** Gives a computer its token. One that is known keeps its place, but only if it shows its last
+   *  token (an expired one is fine): ids are no secret, and being signed in is not being let in. */
+  async enter({ sub, email, device, name, token, previous }) {
     const now = Date.now();
+    if (!this.known) this.#tables();
     this.set('sub', sub);
     this.set('email', email);
-    const known = this.row('SELECT id FROM computers WHERE id = ?', device);
+    const known = this.row('SELECT token FROM computers WHERE id = ?', device);
+    if (known && (!known.token || !previous || !same(known.token, await sha256(previous)))) {
+      return { refused: 'other-computer', status: 403 };
+    }
     if (!known) {
       // A computer that signed in but never got in gives its place up.
       this.sql.exec('DELETE FROM computers WHERE member = 0 AND seen < ?', now - DAY);
@@ -99,6 +113,7 @@ export class Account extends DurableObject {
   }
 
   async #computer(request) {
+    if (!this.known) throw new Refused(401, 'signed-out');
     const [, device, secret] = (request.headers.get('authorization') || '').replace(/^Bearer /, '').split('.');
     const c = this.row('SELECT * FROM computers WHERE id = ?', device || '');
     if (!c || !c.token || !secret || !same(c.token, await sha256(secret))) throw new Refused(401, 'signed-out');
@@ -360,16 +375,18 @@ export class Account extends DurableObject {
     if (had && had.change === change) return { seq: had.seq };
     if (had && had.kind !== i.kind) throw new Refused(400, 'bad-request');
     if (i.ver !== (had?.ver ?? 0) + 1) return { conflict: had ? this.#view(had) : null };
-    if (picture && !this.row('SELECT 1 FROM pictures WHERE id = ?', picture)) return { missing: 'picture' };
-    if (!had && this.row('SELECT COUNT(*) AS n FROM items').n >= MAX_ITEMS) return { full: true };
+    if (picture && !this.row('SELECT 1 FROM pictures WHERE id = ? AND ready = 1', picture)) return { missing: 'picture' };
+    const all = this.row('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM items');
+    // A delete always goes through: it makes room.
+    if (!deleted && ((!had && all.n >= MAX_ITEMS) || all.bytes - (had?.size ?? 0) + text.length > MAX_ITEM_BYTES)) return { full: true };
     const now = Date.now();
     let expires = null;
     if (i.kind === 'clip') {
       expires = deleted ? now + CLIP_MAX_MS : Number.isInteger(i.expires) ? Math.min(Math.max(i.expires, now), now + CLIP_MAX_MS) : null;
     }
     const seq = this.nextSeq();
-    this.sql.exec('INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      id, seq, i.kind, i.ver, key, change, deleted ? 1 : 0, expires, picture, text);
+    this.sql.exec('INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      id, seq, i.kind, i.ver, key, change, deleted ? 1 : 0, expires, picture, text, text.length);
     if (had?.picture && had.picture !== picture) dropped.push(had.picture);
     return { seq };
   }
@@ -384,7 +401,7 @@ export class Account extends DurableObject {
     b64(id, 22);
     const account = this.get('account');
     if (request.method === 'GET') {
-      const o = this.row('SELECT 1 FROM pictures WHERE id = ?', id) && (await this.env.PICTURES.get(this.#name(account, id)));
+      const o = this.row('SELECT 1 FROM pictures WHERE id = ? AND ready = 1', id) && (await this.env.PICTURES.get(this.#name(account, id)));
       if (!o) throw new Refused(404, 'no-picture');
       return new Response(o.body, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } });
     }
@@ -395,16 +412,19 @@ export class Account extends DurableObject {
     }
     const bytes = await request.arrayBuffer();
     if (!bytes.byteLength || bytes.byteLength > MAX_PICTURE) throw new Refused(413, 'too-large');
-    if (this.row('SELECT 1 FROM pictures WHERE id = ?', id)) return json({ ok: true });
-    if (this.row('SELECT COALESCE(SUM(size), 0) AS n FROM pictures').n + bytes.byteLength > MAX_PICTURES) throw new Refused(507, 'full');
+    const had = this.row('SELECT ready FROM pictures WHERE id = ?', id);
+    if (had?.ready) return json({ ok: true });
+    if (!had && this.row('SELECT COALESCE(SUM(size), 0) AS n FROM pictures').n + bytes.byteLength > MAX_PICTURES) throw new Refused(507, 'full');
+    // Its room is taken before the upload, so many at once cannot pass the limit.
+    this.sql.exec('INSERT OR REPLACE INTO pictures VALUES (?, ?, ?, 0)', id, bytes.byteLength, Date.now());
+    await this.#schedule();
     await this.env.PICTURES.put(this.#name(account, id), bytes);
     // "Start again" may have come in between.
     if (this.get('account') !== account) {
       await this.env.PICTURES.delete(`${this.get('sub')}/${account}/${id}`);
       throw new Refused(409, 'other-account');
     }
-    this.sql.exec('INSERT OR REPLACE INTO pictures VALUES (?, ?, ?)', id, bytes.byteLength, Date.now());
-    await this.#schedule();
+    this.sql.exec('UPDATE pictures SET ready = 1 WHERE id = ?', id);
     return json({ ok: true });
   }
 

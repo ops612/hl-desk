@@ -23,6 +23,7 @@ function page(title, text, { status = 200, go = null, cookie = null } = {}) {
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
     'x-content-type-options': 'nosniff',
+    'strict-transport-security': 'max-age=31536000',
     'content-security-policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
   };
   if (cookie) headers['set-cookie'] = cookie;
@@ -46,6 +47,9 @@ async function route(request, env) {
   if (at === 'GET /health') return json({ ok: true });
 
   if (at === 'POST /v1/login') {
+    // Every start leaves a small object for 10 minutes.
+    const { success } = await env.LOGIN_RATE.limit({ key: request.headers.get('cf-connecting-ip') || 'here' });
+    if (!success) throw new Refused(429, 'too-often');
     const b = await body(request, 2000);
     const id = random(24);
     await ask(login(id).start({ challenge: b.challenge, port: b.port }));
@@ -85,8 +89,11 @@ async function route(request, env) {
     const name = label(b.name);
     const who = await ask(login(b64(b.login, 32)).finish(b64(b.code, 43), b64(b.verifier, 43, 128)));
     const secret = random(32);
-    await ask(env.ACCOUNT.get(env.ACCOUNT.idFromName(who.sub)).enter({ ...who, device, name, token: secret }));
-    return json({ token: `${who.sub}.${device}.${secret}`, email: who.email });
+    // The last token of this computer, when it signs in again as the same person.
+    const [person, , previous] = String(b.previous || '').split('.');
+    const known = person === who.sub ? previous : undefined;
+    await ask(env.ACCOUNT.get(env.ACCOUNT.idFromName(who.sub)).enter({ ...who, device, name, token: secret, previous: known }));
+    return json({ token: `${who.sub}.${device}.${secret}`, email: who.email, name });
   }
 
   if (url.pathname.startsWith('/v1/')) {

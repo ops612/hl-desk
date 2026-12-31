@@ -23,7 +23,9 @@ export interface SyncStatus {
   upToDate: boolean;
   syncedAt: number;
   signInAgain: boolean;
-  full: boolean;
+  /** Texts that stay on this computer: too long, or no room left. */
+  tooLong: number;
+  noRoom: number;
 }
 
 /** Something to tell once. `bad`: in red. */
@@ -34,6 +36,8 @@ export function noticeText(notice: { code: string; name: string }): { text: stri
   switch (notice.code) {
     case "connected":
       return good(`${name} is connected. Now click Yes on ${name}.`);
+    case "other-added":
+      return good(`${name} now syncs with your computers. Not yours? Remove it in Settings > Sync.`);
     case "other-removed":
       return good(`${name} was removed from sync.`);
     case "no-connection":
@@ -77,7 +81,8 @@ export function ago(ms: number, now = Date.now()): string {
 /** The line beside the heading while sync is on. */
 export function stateText(s: SyncStatus, now = Date.now()): { text: string; bad: boolean } {
   if (s.signInAgain) return { text: "Sign in again", bad: true };
-  if (s.full) return { text: "Your sync space is full", bad: true };
+  if (s.noRoom) return { text: "Your sync space is full", bad: true };
+  if (s.upToDate && s.tooLong) return { text: `${s.tooLong} too long to sync`, bad: true };
   if (s.upToDate) return { text: "Up to date", bad: false };
   // A short cut is nothing to report.
   if (s.syncedAt && now - s.syncedAt < 5 * 60_000) return { text: "Syncing…", bad: false };

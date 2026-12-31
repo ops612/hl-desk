@@ -1,6 +1,8 @@
 //! The service over HTTP (sync/src/index.js, account.js), and the connection that brings news.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -16,6 +18,9 @@ use crate::store::Kind;
 
 /// The line over which computers hear of news is tested this often; no answer: it is dead.
 const PING: Duration = Duration::from_secs(45);
+const ANSWER: Duration = Duration::from_secs(60);
+/// 10 MB over a slow line.
+const PICTURE: Duration = Duration::from_secs(900);
 
 pub struct Http {
     pub url: String,
@@ -23,6 +28,8 @@ pub struct Http {
     runtime: Runtime,
     pub token: String,
     pub account: String,
+    /// Clicks that wait while a picture is on its way.
+    pub clicks: Arc<AtomicUsize>,
 }
 
 /// GET /v1/state.
@@ -104,11 +111,10 @@ impl Http {
             .user_agent(agent)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(120))
             .build()
             .map_err(|e| e.to_string())?;
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_name("sync-net").enable_all().build().map_err(|e| e.to_string())?;
-        Ok(Http { url: url.trim_end_matches('/').into(), client, runtime, token: String::new(), account: String::new() })
+        Ok(Http { url: url.trim_end_matches('/').into(), client, runtime, token: String::new(), account: String::new(), clicks: Arc::default() })
     }
 
     fn send(&self, method: reqwest::Method, path: &str, body: Option<Vec<u8>>) -> Result<Vec<u8>, Fail> {
@@ -119,7 +125,14 @@ impl Http {
         if let Some(b) = body {
             r = r.body(b);
         }
-        self.runtime.block_on(async {
+        let picture = path.starts_with("pictures/");
+        r = r.timeout(if picture { PICTURE } else { ANSWER });
+        let clicked = async {
+            while !(picture && self.clicks.load(Ordering::SeqCst) > 0) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let work = async {
             let offline = |e: reqwest::Error| Fail::Offline(e.without_url().to_string());
             let answer = r.send().await.map_err(offline)?;
             let status = answer.status();
@@ -135,6 +148,12 @@ impl Http {
                 Some(c) if c == "old-key" => Fail::Moved,
                 Some(c) => Fail::Refused(c),
             })
+        };
+        self.runtime.block_on(async {
+            tokio::select! {
+                done = work => done,
+                () = clicked => Err(Fail::Later),
+            }
         })
     }
 
@@ -238,5 +257,9 @@ impl Service for Http {
             Err(Fail::Refused(c)) if c == "no-picture" => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    fn busy(&self) -> bool {
+        self.clicks.load(Ordering::SeqCst) > 0
     }
 }

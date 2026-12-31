@@ -40,6 +40,8 @@ export function mountSync(settings: HTMLElement, card: HTMLElement): void {
   let status: SyncStatus | null = null;
   /** A second click is needed for these: "again", or the id of a computer to remove. */
   let sure = "";
+  /** "Later" on the sign-in card: until HL Desk starts again. */
+  let later = false;
 
   function draw(s: SyncStatus): void {
     if (status && status.phase !== s.phase) sure = "";
@@ -186,7 +188,16 @@ export function mountSync(settings: HTMLElement, card: HTMLElement): void {
 
   function drawCard(s: SyncStatus, typed: string): void {
     const a = s.asking;
-    const done = !a && s.notice && ["connected", "wrong-number", "too-many-tries", "other-removed"].includes(s.notice.code) ? s.notice : null;
+    // Sync stopped: said here too, since nobody looks in Settings for it.
+    if (!a && s.signInAgain && !later) {
+      card.hidden = false;
+      const lines = make("p", "update-notes sync-lines", "A sign-in for sync lasts 30 days. What is on this computer stays here.");
+      const r = make("div", "update-actions");
+      r.append(button("Later", "btn", () => { later = true; again(); }), button("Sign in again", "btn-primary", () => run({ do: "sign-in" })));
+      card.replaceChildren(make("p", "update-title sync-title", "Sign in again to go on syncing"), lines, r);
+      return;
+    }
+    const done = !a && s.notice && ["connected", "wrong-number", "too-many-tries", "other-removed", "other-added", "removed", "signed-out"].includes(s.notice.code) ? s.notice : null;
     card.hidden = !a && !done;
     if (card.hidden) return;
     const title = (text: string) => make("p", "update-title sync-title", text);

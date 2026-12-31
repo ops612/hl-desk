@@ -3,6 +3,7 @@
 //!
 //!   sync_map   row -> item id, version, a counter of unsent changes, what was last sent
 //!   sync_gone  deleted rows whose delete is not sent yet
+//!   sync_over  deleted items and the version they ended at (an older one never comes back)
 //!   sync_state quiet (1 inside a transaction that must not count as a change), position
 //!
 //! The engine has its own connection to the file; every step here is one BEGIN IMMEDIATE.
@@ -15,6 +16,10 @@ use crate::Result;
 
 /// Copied pictures above this (as PNG) stay on their computer.
 const MAX_PICTURE: u64 = 10 * 1024 * 1024;
+
+/// Why a row is held back (sync_map.held).
+const HELD_LONG: i64 = 1;
+const HELD_FULL: i64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -206,8 +211,9 @@ CREATE TABLE IF NOT EXISTS sync_state (one INTEGER PRIMARY KEY CHECK (one = 1), 
 INSERT OR IGNORE INTO sync_state (one) VALUES (1);
 CREATE TABLE IF NOT EXISTS sync_map (row INTEGER PRIMARY KEY, item TEXT UNIQUE, ver INTEGER NOT NULL DEFAULT 0,
     dirty INTEGER NOT NULL DEFAULT 1, change TEXT, sent INTEGER, state TEXT, origin TEXT,
-    picture TEXT, picture_key TEXT, sha TEXT, stored INTEGER NOT NULL DEFAULT 0);
+    picture TEXT, picture_key TEXT, sha TEXT, stored INTEGER NOT NULL DEFAULT 0, held INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sync_gone (item TEXT PRIMARY KEY, ver INTEGER NOT NULL, sent TEXT, change TEXT);
+CREATE TABLE IF NOT EXISTS sync_over (item TEXT PRIMARY KEY, ver INTEGER NOT NULL);
 ";
 
 /// The Keep time and the size limit delete only here: runs `f` so that nothing it does is sent.
@@ -218,17 +224,18 @@ pub fn quietly<T>(conn: &Connection, f: impl FnOnce() -> Sql<T>) -> Sql<T> {
         return f();
     }
     // A savepoint, not BEGIN: the caller may be inside a transaction already.
-    conn.execute_batch("SAVEPOINT quietly; UPDATE sync_state SET quiet = 1;")?;
-    match f() {
-        Ok(v) => {
-            conn.execute_batch("UPDATE sync_state SET quiet = 0; RELEASE quietly;")?;
-            Ok(v)
-        }
-        Err(e) => {
-            conn.execute_batch("ROLLBACK TO quietly; RELEASE quietly;")?;
-            Err(e)
-        }
+    conn.execute_batch("SAVEPOINT quietly;")?;
+    let done = (|| {
+        conn.execute("UPDATE sync_state SET quiet = 1", [])?;
+        let v = f()?;
+        conn.execute_batch("UPDATE sync_state SET quiet = 0; RELEASE quietly;")?;
+        Ok(v)
+    })();
+    if done.is_err() {
+        // Whatever failed (also a lock): never leave the feature inside an open transaction.
+        let _ = conn.execute_batch("ROLLBACK TO quietly; RELEASE quietly;");
     }
+    done
 }
 
 /// The name of the computer each row came from, for the lists. Empty without sync.
@@ -257,7 +264,7 @@ impl Store {
             tx.execute_batch(TABLES)?;
             let before: Option<String> = tx.query_row("SELECT account FROM sync_state", [], |r| r.get(0))?;
             if before.as_deref() != Some(account) {
-                tx.execute_batch("DELETE FROM sync_map; DELETE FROM sync_gone;")?;
+                tx.execute_batch("DELETE FROM sync_map; DELETE FROM sync_gone; DELETE FROM sync_over;")?;
                 tx.execute("UPDATE sync_state SET account = ?1, position = 0", [account])?;
             }
             tx.execute("UPDATE sync_state SET quiet = 0", [])?;
@@ -266,7 +273,7 @@ impl Store {
                  CREATE TRIGGER sync_new AFTER INSERT ON {t} WHEN (SELECT quiet FROM sync_state) = 0 BEGIN
                      INSERT OR REPLACE INTO sync_map (row) VALUES (NEW.id); END;
                  CREATE TRIGGER sync_edit AFTER UPDATE OF {columns} ON {t} WHEN (SELECT quiet FROM sync_state) = 0 BEGIN
-                     INSERT INTO sync_map (row) VALUES (NEW.id) ON CONFLICT (row) DO UPDATE SET dirty = dirty + 1; END;
+                     INSERT INTO sync_map (row) VALUES (NEW.id) ON CONFLICT (row) DO UPDATE SET dirty = dirty + 1, held = 0; END;
                  CREATE TRIGGER sync_delete AFTER DELETE ON {t} WHEN (SELECT quiet FROM sync_state) = 0 BEGIN
                      INSERT OR REPLACE INTO sync_gone (item, ver, sent)
                          SELECT item, ver, change FROM sync_map WHERE row = OLD.id AND item IS NOT NULL AND (ver > 0 OR change IS NOT NULL);
@@ -275,6 +282,8 @@ impl Store {
                      DELETE FROM sync_map WHERE row = OLD.id; END;",
                 columns = kind.columns(),
             ))?;
+            // There may be room again.
+            tx.execute("UPDATE sync_map SET dirty = dirty + 1, held = 0 WHERE held = ?1", [HELD_FULL])?;
             // Rows that came, changed or went while the triggers were off.
             tx.execute(&format!("INSERT INTO sync_map (row) SELECT id FROM {t} WHERE id NOT IN (SELECT row FROM sync_map)"), [])?;
             let known: Vec<(i64, Option<String>)> = {
@@ -436,6 +445,7 @@ impl Store {
     pub fn taken(&mut self, o: &Outgoing) -> Result<()> {
         self.write(|tx| {
             let Some(content) = &o.content else {
+                over(tx, &o.item, o.ver)?;
                 return tx.execute("DELETE FROM sync_gone WHERE item = ?1", [&o.item]).map(|_| ());
             };
             tx.execute(
@@ -449,12 +459,20 @@ impl Store {
         })
     }
 
-    /// This change cannot be sent (too long, or the service is full): not again until it is edited.
-    pub fn give_up(&mut self, o: &Outgoing) -> Result<()> {
+    /// This change cannot be sent: not again until it is edited (full: or the app starts again).
+    pub fn hold(&mut self, o: &Outgoing, full: bool) -> Result<()> {
         self.write(|tx| {
-            tx.execute("UPDATE sync_map SET dirty = 0 WHERE item = ?1 AND dirty = ?2", params![o.item, o.dirty])
+            tx.execute("UPDATE sync_map SET dirty = 0, held = ?3 WHERE item = ?1 AND dirty = ?2",
+                params![o.item, o.dirty, if full { HELD_FULL } else { HELD_LONG }])
         })?;
         Ok(())
+    }
+
+    /// Rows that stay on this computer: (too long, no room at the service).
+    pub fn held(&self) -> Result<(i64, i64)> {
+        self.conn
+            .query_row("SELECT COALESCE(SUM(held = ?1), 0), COALESCE(SUM(held = ?2), 0) FROM sync_map", [HELD_LONG, HELD_FULL], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(err)
     }
 
     /// The service has no such item any more (a clipboard item past its time): it starts anew.
@@ -517,9 +535,17 @@ impl Apply<'_> {
         if let Some((ver, sent, change)) = gone {
             return self.deleted_here(i, ver, [sent, change]);
         }
+        let ended: Option<i64> = self.tx.query_row("SELECT ver FROM sync_over WHERE item = ?1", [&i.item], |r| r.get(0)).optional()?;
+        if ended.is_some_and(|v| i.ver <= v) {
+            self.done.refused += usize::from(i.plain.is_some());
+            return self.unused(i);
+        }
         match &i.plain {
             Some(p) => self.new_here(i, p),
-            None => self.unused(i),
+            None => {
+                over(self.tx, &i.item, i.ver)?;
+                self.unused(i)
+            }
         }
     }
 
@@ -543,7 +569,8 @@ impl Apply<'_> {
             return Ok(());
         };
         let ours = m.change.as_ref() == Some(&i.change);
-        let edited = m.dirty > 0 && !ours && m.state.as_ref() != Some(&local.state());
+        // By the content, not by the counter: a text that is too long to send counts as an edit too.
+        let edited = !ours && m.state.as_ref() != Some(&local.state()) && (m.dirty > 0 || self.kind != Kind::Clip);
         // Our own change came back (the answer to it was lost): what we sent is what they have.
         if ours {
             let state = i.plain.as_ref().map(|p| p.content.state());
@@ -554,8 +581,9 @@ impl Apply<'_> {
         let Some(plain) = &i.plain else {
             if edited && self.kind != Kind::Clip {
                 // An edit here beats a delete there: it is sent again on top.
-                self.tx.execute("UPDATE sync_map SET ver = ?2, state = NULL WHERE row = ?1", params![m.row, i.ver])?;
+                self.tx.execute("UPDATE sync_map SET ver = ?2, state = NULL, dirty = MAX(dirty, 1) WHERE row = ?1", params![m.row, i.ver])?;
             } else {
+                over(self.tx, &i.item, i.ver)?;
                 self.delete(m.row)?;
             }
             return Ok(());
@@ -566,7 +594,7 @@ impl Apply<'_> {
             // Only the pin was changed there: our edit goes on top of it.
             let merged = if self.kind == Kind::Clip { theirs.clone() } else { with_pin(&local, theirs.pinned()) };
             write_row(self.tx, m.row, &merged)?;
-            self.tx.execute("UPDATE sync_map SET ver = ?2, state = ?3 WHERE row = ?1", params![m.row, i.ver, plain.content.state()])?;
+            self.tx.execute("UPDATE sync_map SET ver = ?2, state = ?3, dirty = MAX(dirty, 1) WHERE row = ?1", params![m.row, i.ver, plain.content.state()])?;
             self.done.rows.push(m.row);
             return Ok(());
         }
@@ -583,8 +611,8 @@ impl Apply<'_> {
         }
         write_row(self.tx, m.row, &theirs)?;
         self.tx.execute(
-            "UPDATE sync_map SET ver = ?2, state = ?3, dirty = ?4, change = NULL, sent = NULL, origin = ?5 WHERE row = ?1",
-            params![m.row, i.ver, plain.content.state(), dirty, plain.from],
+            "UPDATE sync_map SET ver = ?2, state = ?3, dirty = ?4, change = NULL, sent = NULL, held = 0 WHERE row = ?1",
+            params![m.row, i.ver, plain.content.state(), dirty],
         )?;
         self.picture(m.row, &plain.content)?;
         self.done.rows.push(m.row);
@@ -600,6 +628,7 @@ impl Apply<'_> {
         match &i.plain {
             // Deleted there too, or our delete came back.
             None => {
+                over(self.tx, &i.item, i.ver)?;
                 self.tx.execute("DELETE FROM sync_gone WHERE item = ?1", [&i.item])?;
                 self.unused(i)
             }
@@ -715,6 +744,11 @@ impl Apply<'_> {
         self.tx.execute("INSERT OR REPLACE INTO sync_map (row) VALUES (?1)", [row])?;
         Ok(row)
     }
+}
+
+/// The item ended at this version.
+fn over(tx: &Connection, item: &str, ver: i64) -> Sql<()> {
+    tx.execute("INSERT INTO sync_over VALUES (?1, ?2) ON CONFLICT (item) DO UPDATE SET ver = MAX(ver, excluded.ver)", params![item, ver]).map(|_| ())
 }
 
 fn with_pin(content: &Content, on: bool) -> Content {

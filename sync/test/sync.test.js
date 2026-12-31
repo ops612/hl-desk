@@ -177,10 +177,34 @@ test('signing out ends the token but the computer stays listed; signing in again
   eq((await b.call('POST', 'leave')).status, 200);
   eq((await b.call('GET', 'state')).status, 401);
   eq((await a.call('GET', 'state')).computers.map((c) => [c.name, c.signedOut]), [['Mac A', false], ['Mac B', true]]);
-  const again = await w.computer('Mac A new name', a.device);
+  const again = await w.computer('Mac A new name', a.device, a.token);
   const s = await again.call('GET', 'state');
   eq([s.member, s.computers[0].name], [true, 'Mac A new name']);
   eq((await a.call('GET', 'state')).status, 401);
+});
+
+test('an id alone does not take a computer’s place, and a signed-out place is free for nobody', async () => {
+  const a = await w.first('Mac A');
+  const b = await w.computer('Mac B');
+  await w.allow(a, b);
+  const lost = b.token;
+  await b.call('POST', 'leave');
+  for (const [device, previous] of [[a.device], [a.device, a.token.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'))], [a.device, b.token], [b.device], [b.device, lost]]) {
+    const x = await w.computer('Stranger', device, previous);
+    eq([x.token, x.error], [undefined, 'other-computer']);
+  }
+  eq((await a.call('GET', 'state')).member, true);
+  // Another person's token is no proof either.
+  const mine = w.person;
+  w.fresh();
+  const c = await w.first('Mac C');
+  w.person = mine;
+  eq((await w.computer('Stranger', a.device, c.token)).error, 'other-computer');
+});
+
+test('a made-up token leaves nothing behind', async () => {
+  const r = await fetch(`${w.url}/v1/state`, { headers: { authorization: `Bearer nobody-${rnd(6)}.${id()}.${rnd(32)}` } });
+  eq([r.status, (await r.json()).error], [401, 'signed-out']);
 });
 
 test('at most 10 computers', async () => {

@@ -42,7 +42,7 @@ Offline and back; both computers offline with edits; a computer off for weeks; c
 text copied on both; first sign-in with data on both sides (they are joined, nothing is replaced);
 Remove (that computer loses the key and stops, its local copy stays; the others get a new key);
 sign out; other computer lost ("Start again from this one" empties the service, needs a second
-click); access ticked off or person left (sync stops at the next check); service down (the app works
+click); access ticked off or person left (sync stops when the sign-in runs out, at the latest after 30 days); service down (the app works
 as today and says "Not synced since ..."); old app version on one computer; storage limit per person.
 
 ## Protocol
@@ -115,7 +115,7 @@ sizes, times, kinds, computer names and the staff ID.
    key in Keychain / Credential Manager, at most 5 unfinished Allow tries an hour), `quietly` around the clipboard's Keep and size-limit deletes, notes and prompts
    save with the version they loaded, lists refresh on changes, "from MacBook Air" on clipboard rows.
 4. [ ] Screens: Settings > Sync, "Is this your first computer?", the number, the Allow card, "My other computer says it is connected".
-5. [ ] STAGING: R2 buckets and the Worker; client `hldesk-staging` at the staff sign-in. PRODUCTION: client `hldesk`, the App
+5. [ ] STAGING: R2 buckets and the Worker; one client `hldesk` at the staff sign-in with both addresses. PRODUCTION: the App
    access tick (`SSO_APPS` in recruitment-app and `APP_LABELS` in its identity service; that merge restarts sign-in for all apps).
 6. [ ] Two installed apps on two machines, Windows and Mac, with the network cut; security review of the code.
 7. [ ] Release, off until a person signs in; the App access tick for the testers.

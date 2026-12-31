@@ -292,13 +292,17 @@ fn a_person_with_three_computers() {
 
     // A third one; then it is removed by B, and A follows to the new key.
     let c = Mac::next(&s, "Mac C", &b);
+    // A did not help, so it is told.
+    let new = a.until("a word about C", |s| s.notice.is_some()).notice.unwrap();
+    assert_eq!((new.code.as_str(), new.name.as_str()), ("other-added", "Mac C"));
+    a.handle.send(Command::SeenNotice);
     c.has_notes(&["edited", "from B", "quiet"]);
     let id = b.until("C listed", |s| s.computers.len() == 3).computers.iter().find(|x| x.name == "Mac C").unwrap().id.clone();
     b.handle.send(Command::Remove(id));
     let off = c.phase("off");
     assert_eq!(off.notice.unwrap().code, "removed");
     assert_eq!(c.notes().len(), 3);
-    let note = a.until("a word about it", |s| s.notice.is_some()).notice.unwrap();
+    let note = a.until("a word about it", |s| s.notice.as_ref().is_some_and(|n| n.code == "other-removed")).notice.unwrap();
     assert_eq!((note.code.as_str(), note.name.as_str()), ("other-removed", "Mac C"));
     b.note("secret");
     a.has_notes(&["edited", "from B", "quiet", "secret"]);
@@ -385,4 +389,119 @@ fn no_connection_is_no_harm() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(h.status().phase, "off");
+}
+
+/// A dishonest service: answers `state` as the test says, and counts what it is asked.
+fn liar(state: impl Fn(usize, &serde_json::Value) -> (u16, String) + Send + 'static) -> (String, Arc<Mutex<HashMap<String, usize>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (base, asked) = (url.clone(), Arc::<Mutex<HashMap<String, usize>>>::default());
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        let mut first = serde_json::Value::Null;
+        for stream in listener.incoming() {
+            let mut s = stream.unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut line, mut len) = (String::new(), 0);
+            r.read_line(&mut line).unwrap();
+            let path = line.split(' ').nth(1).unwrap_or("").to_string();
+            loop {
+                let mut h = String::new();
+                r.read_line(&mut h).unwrap();
+                if let Some(n) = h.to_lowercase().strip_prefix("content-length:") {
+                    len = n.trim().parse().unwrap();
+                }
+                if h.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; len];
+            r.read_exact(&mut body).unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let n = { let mut c = count.lock().unwrap(); let n = c.entry(path.clone()).or_default(); *n += 1; *n };
+            let (status, text) = match path.as_str() {
+                "/v1/login" => {
+                    let port = body["port"].as_u64().unwrap();
+                    std::thread::spawn(move || http("GET", &format!("http://127.0.0.1:{port}/signed-in?login=L&code=C"), ""));
+                    (200, format!(r#"{{"login":"L","url":"{base}/login/L"}}"#))
+                }
+                "/v1/login/finish" => (200, r#"{"token":"p.x.y","email":"p@example.com","name":"Mac N"}"#.into()),
+                "/v1/first" => { first = body; (200, "{}".into()) }
+                "/v1/state" => state(n, &first),
+                "/v1/socket" => (404, "{}".into()),
+                _ => (200, r#"{"items":[],"more":false,"next":0,"answers":[]}"#.into()),
+            };
+            let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+        }
+    });
+    (url, asked)
+}
+
+fn state(member: bool, first: &serde_json::Value, computers: serde_json::Value) -> String {
+    serde_json::json!({ "email": "p@example.com", "member": member, "signedInUntil": 0, "account": first["account"], "key": first["key"], "head": 0,
+        "roster": first["roster"], "rosterVersion": u8::from(member), "computers": computers, "seals": [], "pair": null, "asking": [] }).to_string()
+}
+
+fn alone(url: &str) -> (Handle, PathBuf) {
+    let folder = std::env::temp_dir().join(format!("hl-liar-{}", new_id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let h = start(Setup {
+        url: url.into(), agent: "test".into(), folder: folder.clone(), name: "Mac N".into(), files: Box::new(Disk(folder.clone())),
+        vault: Box::new(Box_::default()), browser: Box::new(|_| {}), tell: Box::new(|_| {}), log: Box::new(|_, t| println!("liar: {t}")),
+    }).unwrap();
+    h.send(Command::SignIn);
+    (h, folder)
+}
+
+fn wait(h: &Handle, what: &str, f: impl Fn(&Status) -> bool) -> Status {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let s = h.status();
+        if f(&s) {
+            return s;
+        }
+        assert!(Instant::now() < end, "no {what}: {s:#?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// One click is one try: the service cannot make a new computer try numbers until one suits it.
+#[test]
+fn a_dishonest_service_gets_one_try_per_click() {
+    let other = serde_json::json!([{ "id": "o", "name": "Mac O", "seen": 0, "online": true, "signedOut": false }]);
+    // It ends every try at once, and in between answers with another refusal that hides the first.
+    let (url, asked) = liar(move |n, first| if n % 3 == 0 { (403, r#"{"error":"sign-in-fresh"}"#.into()) } else { (200, state(false, first, other.clone())) });
+    let (h, _) = alone(&url);
+    wait(&h, "end of the try", |s| s.notice.as_ref().is_some_and(|n| n.code == "not-let-in"));
+    let states = || asked.lock().unwrap().get("/v1/state").copied().unwrap_or(0);
+    let before = states();
+    let end = Instant::now() + Duration::from_secs(35);
+    while states() < before + 3 && Instant::now() < end {
+        h.send(Command::Look);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert!(states() >= before + 3);
+    assert_eq!(asked.lock().unwrap()["/v1/pair/ask"], 1);
+    h.send(Command::Ask);
+    let end = Instant::now() + Duration::from_secs(10);
+    while asked.lock().unwrap()["/v1/pair/ask"] < 2 {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    h.send(Command::Stop);
+}
+
+/// The list in Settings is the locked one, whatever names and computers the service tells.
+#[test]
+fn a_dishonest_service_cannot_rename_or_add_computers_in_the_list() {
+    let (url, _) = liar(|_, first| {
+        let made = !first.is_null();
+        (200, state(made, first, if made { serde_json::json!([{ "id": "evil", "name": "Mac N", "seen": 1, "online": true, "signedOut": false }]) } else { serde_json::json!([]) }))
+    });
+    let (h, _) = alone(&url);
+    wait(&h, "first", |s| s.phase == "first");
+    h.send(Command::First);
+    let s = wait(&h, "on", |s| s.phase == "on" && !s.computers.is_empty());
+    assert_eq!(s.computers.iter().map(|c| (c.name.as_str(), c.this, c.id == "evil")).collect::<Vec<_>>(), [("Mac N", true, false)]);
+    h.send(Command::Stop);
 }

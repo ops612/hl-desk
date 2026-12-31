@@ -64,6 +64,8 @@ pub enum Fail {
     Refused(String),
     /// Something here: the store, a file.
     Local(String),
+    /// The person clicked something: that first, then on from here.
+    Later,
 }
 
 impl From<String> for Fail {
@@ -78,6 +80,10 @@ pub trait Service {
     fn put_picture(&mut self, id: &str, locked: Vec<u8>) -> Result<(), Fail>;
     /// None: the service does not have it (any more).
     fn get_picture(&mut self, id: &str) -> Result<Option<Vec<u8>>, Fail>;
+    /// Whether to stop before the next picture (Fail::Later).
+    fn busy(&self) -> bool {
+        false
+    }
 }
 
 /// This computer's image files.
@@ -94,9 +100,6 @@ pub struct Done {
     pub applied: Applied,
     /// Items that did not open or did not fit: left out, for the log.
     pub refused: Vec<String>,
-    /// Changes that stay on this computer: too long, or the service is full.
-    pub too_long: usize,
-    pub full: bool,
 }
 
 impl Done {
@@ -191,6 +194,9 @@ fn receive(service: &mut dyn Service, member: &Member, store: &Store, files: &dy
         if let Some(Plain { content: c @ Content::Image { picture, .. }, .. }) = &plain {
             if store.wants_picture(&w.id, c, now_ms)? {
                 let Some(k) = member.key(&picture.key, "pictures") else { return Err(Fail::Moved) };
+                if service.busy() {
+                    return Err(Fail::Later);
+                }
                 let png = match service.get_picture(&picture.id)? {
                     Some(locked) => open(&k, &picture_tie(member, picture), &locked),
                     None => Err("the picture is gone".into()),
@@ -213,9 +219,41 @@ fn receive(service: &mut dyn Service, member: &Member, store: &Store, files: &dy
 pub fn sync(service: &mut dyn Service, member: &Member, store: &mut Store, files: &dyn Files, now_ms: i64, done: &mut Done) -> Result<(), Fail> {
     let kind = store.kind;
     for _ in 0..ROUNDS {
-        let page = service.changes(kind, store.position()?)?;
-        let items = receive(service, member, store, files, &page.items, now_ms, done)?;
-        let applied = store.apply(&items, Some(page.next), now_ms)?;
+        let position = store.position()?;
+        let mut page = service.changes(kind, position)?;
+        if page.next < position {
+            return Err(Fail::Offline("the service went back".into()));
+        }
+        // The number decides whether an old key was still good, so it must be a new one.
+        page.items.retain(|w| {
+            let new = w.seq > position as u64;
+            if !new {
+                done.refused.push(format!("{}: an old number", w.id));
+            }
+            new
+        });
+        // One after the other: a cut in the middle of many pictures loses at most one of them.
+        let mut ready = vec![];
+        let mut reached = position;
+        for w in &page.items {
+            match receive(service, member, store, files, std::slice::from_ref(w), now_ms, done) {
+                Ok(items) => {
+                    let picture = items.iter().any(|i| i.files.is_some());
+                    ready.extend(items);
+                    reached = w.seq as i64;
+                    if picture {
+                        let applied = store.apply(&std::mem::take(&mut ready), Some(reached), now_ms)?;
+                        done.add(files, applied);
+                    }
+                }
+                Err(e) => {
+                    let applied = store.apply(&ready, Some(reached), now_ms)?;
+                    done.add(files, applied);
+                    return Err(e);
+                }
+            }
+        }
+        let applied = store.apply(&ready, Some(page.next), now_ms)?;
         done.add(files, applied);
         if !page.more {
             break;
@@ -236,18 +274,20 @@ pub fn sync(service: &mut dyn Service, member: &Member, store: &mut Store, files
                     Ok(p) => p,
                     Err(e) => {
                         done.refused.push(format!("{}: {e}", o.item));
-                        store.give_up(&o)?;
+                        store.hold(&o, false)?;
                         continue;
                     }
                 };
+                if service.busy() {
+                    return Err(Fail::Later);
+                }
                 let key = member.key_id().to_string();
                 let k = member.key(&key, "pictures").ok_or_else(|| Fail::Local("the key in use is missing".into()))?;
                 *picture = Picture { id: new_id(), key, sha: b64(&hash(&[&png])) };
                 match service.put_picture(&picture.id, lock(&k, &picture_tie(member, picture), &png)) {
                     Ok(()) => store.picture_stored(&o.item, picture)?,
                     Err(Fail::Refused(code)) if code == "full" || code == "too-large" => {
-                        done.full |= code == "full";
-                        store.give_up(&o)?;
+                        store.hold(&o, code == "full")?;
                         continue;
                     }
                     Err(e) => return Err(e),
@@ -255,8 +295,7 @@ pub fn sync(service: &mut dyn Service, member: &Member, store: &mut Store, files
             }
             let w = lock_item(member, kind, &o)?;
             if w.body.len() > MAX_BODY {
-                done.too_long += 1;
-                store.give_up(&o)?;
+                store.hold(&o, false)?;
                 continue;
             }
             // The rest goes with the next request.
@@ -288,10 +327,7 @@ pub fn sync(service: &mut dyn Service, member: &Member, store: &mut Store, files
                 Answer::Conflict(Some(_)) => return Err(Fail::Offline("an answer about another item".into())),
                 Answer::Conflict(None) => store.unknown(o)?,
                 Answer::MissingPicture => store.picture_missing(&o.item)?,
-                Answer::Full => {
-                    done.full = true;
-                    store.give_up(o)?;
-                }
+                Answer::Full => store.hold(o, true)?,
             }
         }
     }

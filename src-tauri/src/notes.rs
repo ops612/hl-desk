@@ -186,11 +186,15 @@ fn notes_save(store: State<'_, Store>, id: i64, body: String, base: i64) -> Resu
     with_conn(&store, |conn| save(conn, id, &body, base, now_ms()))
 }
 
+/// Deletes the note as the person saw it (`base`: its updated_at). False: sync changed it since, so
+/// it stays; an edit beats a delete.
+fn delete(conn: &Connection, id: i64, base: i64) -> rusqlite::Result<bool> {
+    conn.execute("DELETE FROM notes WHERE id = ?1 AND updated_at = ?2", params![id, base]).map(|n| n > 0)
+}
+
 #[tauri::command]
-fn notes_delete(store: State<'_, Store>, id: i64) -> Result<(), String> {
-    with_conn(&store, |conn| {
-        conn.execute("DELETE FROM notes WHERE id = ?1", params![id]).map(|_| ())
-    })
+fn notes_delete(store: State<'_, Store>, id: i64, base: i64) -> Result<bool, String> {
+    with_conn(&store, |conn| delete(conn, id, base))
 }
 
 // ---- Voice to text: the computer's own dictation ----
@@ -491,5 +495,6 @@ mod tests {
         assert_eq!(save(&conn, 2, "mine", 10, 11).unwrap().id, 3);
         let bodies: Vec<String> = conn.prepare("SELECT body FROM notes ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
         assert_eq!(bodies, ["theirs", "mine"]);
+        assert!(!delete(&conn, 1, 6).unwrap() && delete(&conn, 1, 9).unwrap());
     }
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -79,8 +79,9 @@ pub struct Status {
     /// Milliseconds; 0: never.
     pub synced_at: i64,
     pub sign_in_again: bool,
-    /// The service's room for this person is used up.
-    pub full: bool,
+    /// Texts that stay here: too long, or no room at the service.
+    pub too_long: i64,
+    pub no_room: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -132,7 +133,7 @@ pub enum Command {
     Look,
     // From inside.
     News(u64),
-    SignedIn(u64, Result<(String, String), String>),
+    SignedIn(u64, Result<[String; 3], String>),
     Stop,
 }
 
@@ -141,10 +142,21 @@ pub enum Command {
 pub struct Handle {
     to: Sender<Command>,
     status: Arc<Mutex<Status>>,
+    clicks: Arc<AtomicUsize>,
+}
+
+impl Command {
+    /// Worth stopping a picture for.
+    fn is_click(&self) -> bool {
+        !matches!(self, Command::Look | Command::SeenNotice | Command::News(_) | Command::SignedIn(..))
+    }
 }
 
 impl Handle {
     pub fn send(&self, c: Command) {
+        if c.is_click() {
+            self.clicks.fetch_add(1, Ordering::SeqCst);
+        }
         let _ = self.to.send(c);
     }
 
@@ -160,6 +172,8 @@ struct Saved {
     computer: String,
     token: String,
     email: String,
+    /// This computer's name as the service has it: both sides hash the same one.
+    name: String,
     member: Option<Member>,
     /// Sent, and the answer not seen: it counts if the service has it.
     pending: Option<Member>,
@@ -188,7 +202,12 @@ struct Driver {
     asking: Option<Asking>,
     gift: Option<Member>,
     helping: Option<(String, Helping)>,
+    /// When it began: it ends by our own clock, whatever the service says.
+    helping_since: Instant,
     helped: Vec<Instant>,
+    /// One sign-in or one click: one try to be let in. The service cannot make us try again and
+    /// again until a number suits it.
+    may_ask: bool,
     /// Ask the service for its state first.
     stale: bool,
     pull: bool,
@@ -201,15 +220,15 @@ struct Driver {
 pub fn start(s: Setup) -> Result<Handle, String> {
     let (to, from) = channel();
     let shared = Arc::new(Mutex::new(Status { phase: "off".into(), ..Default::default() }));
-    let handle = Handle { to: to.clone(), status: shared.clone() };
     let http = Http::new(&s.url, &s.agent)?;
+    let handle = Handle { to: to.clone(), status: shared.clone(), clicks: http.clicks.clone() };
     std::thread::Builder::new()
         .name("sync".into())
         .spawn(move || {
             let now = Instant::now();
             let mut d = Driver {
                 saved: Saved::default(), status: Status::default(), shared, me: to, stores: vec![], line: None, round: Arc::default(),
-                asking: None, gift: None, helping: None, helped: vec![], stale: true, pull: true, checked: now, retry_at: None, fails: 0, unsent: (0, now), s, http,
+                asking: None, gift: None, helping: None, helping_since: now, helped: vec![], may_ask: false, stale: true, pull: true, checked: now, retry_at: None, fails: 0, unsent: (0, now), s, http,
             };
             d.saved = d.load();
             d.begin();
@@ -274,6 +293,9 @@ impl Driver {
                     return;
                 }
                 Ok(c) => {
+                    if c.is_click() {
+                        self.http.clicks.fetch_sub(1, Ordering::SeqCst);
+                    }
                     if let Err(e) = self.command(c) {
                         self.failed(e);
                     }
@@ -319,6 +341,7 @@ impl Driver {
                 }
             }
             Fail::Moved => self.stale = true,
+            Fail::Later => self.pull = true,
             Fail::Refused(code) => self.refused(&code),
             Fail::Local(why) => {
                 (self.s.log)(true, &why);
@@ -401,8 +424,13 @@ impl Driver {
         let made = Connection::open(file).map_err(|e| e.to_string()).and_then(|c| Store::new(c, kind, &m.name)).and_then(|mut s| s.start(m.account()).map(|()| s));
         match made {
             Ok(s) => self.stores.push(s),
-            Err(e) => (self.s.log)(true, &format!("{}: {e}", kind.file())),
+            Err(e) => {
+                (self.s.log)(true, &format!("{}: {e}", kind.file()));
+                self.notice("failed", "");
+            }
         }
+        // Pictures take long: notes and prompts do not wait for them.
+        self.stores.sort_by_key(|s| s.kind == Kind::Clip);
     }
 
     /// Takes the triggers out; the features then work as if there never was sync.
@@ -419,6 +447,7 @@ impl Driver {
         self.hang_up();
         self.close_stores();
         self.saved = Saved { off: self.saved.off.clone(), ..Default::default() };
+        self.may_ask = false;
         if let Err(Fail::Local(e)) = self.save() {
             (self.s.log)(true, &e);
             let _ = std::fs::remove_file(self.file());
@@ -453,10 +482,10 @@ impl Driver {
                     return Ok(());
                 }
                 match r {
-                    Ok((token, email)) => {
+                    Ok([token, email, name]) => {
                         let before = self.saved.person();
-                        self.saved.token = token;
-                        self.saved.email = email;
+                        (self.saved.token, self.saved.email, self.saved.name) = (token, email, name);
+                        self.may_ask = true;
                         // Another person on this computer: not their keys.
                         if !before.is_empty() && before != self.saved.person() {
                             self.close_stores();
@@ -465,6 +494,11 @@ impl Driver {
                         self.save()?;
                         self.status.phase = "waiting".into();
                         self.begin();
+                    }
+                    // The service has this id with another token: this computer starts as a new one.
+                    Err(code) if code == "other-computer" => {
+                        self.forget();
+                        self.notice("sign-in-once-more", "");
                     }
                     Err(code) => {
                         self.status.phase = if self.saved.member.is_some() { "on" } else { "off" }.into();
@@ -484,6 +518,7 @@ impl Driver {
             Command::Ask => {
                 (self.asking, self.gift) = (None, None);
                 self.status.notice = None;
+                self.may_ask = true;
                 self.ask()
             }
             Command::CancelAsk => {
@@ -577,17 +612,17 @@ impl Driver {
         self.status.phase = "signing-in".into();
         (self.s.browser)(&url);
         let finish = Http::new(&self.http.url, &self.s.agent)?;
-        let (me, now, computer, name) = (self.me.clone(), self.round.clone(), self.saved.computer.clone(), self.s.name.clone());
+        let (me, now, computer, name, previous) = (self.me.clone(), self.round.clone(), self.saved.computer.clone(), self.s.name.clone(), self.saved.token.clone());
         std::thread::spawn(move || {
             let over = Instant::now() + SIGN_IN_WAIT;
             let result = wait_for_code(&listener, &login, || now.load(Ordering::SeqCst) == round && Instant::now() < over).and_then(|code| {
-                let body = json!({ "login": login, "code": code, "verifier": verifier, "device": computer, "name": name });
+                let body = json!({ "login": login, "code": code, "verifier": verifier, "device": computer, "name": name, "previous": previous });
                 let r = finish.post("login/finish", body).map_err(|e| match e {
-                    Fail::Refused(c) if c == "too-many-computers" => c,
+                    Fail::Refused(c) if c == "too-many-computers" || c == "other-computer" => c,
                     _ => "sign-in-failed".into(),
                 })?;
                 let text = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-                Ok((text("token"), text("email")))
+                Ok([text("token"), text("email"), text("name")])
             });
             let _ = me.send(Command::SignedIn(round, result));
         });
@@ -598,7 +633,7 @@ impl Driver {
 
     fn first(&mut self, path: &str) -> Result<(), Fail> {
         self.status.notice = None;
-        let m = Member::first(self.saved.computer.clone(), self.s.name.clone(), &Pair::new());
+        let m = Member::first(self.saved.computer.clone(), self.saved.name.clone(), &Pair::new());
         self.saved.pending = Some(m.clone());
         self.save()?;
         self.http.post(path, json!({ "account": m.account(), "key": m.key_id(), "roster": m.locked_roster(&m.roster)? }))?;
@@ -615,7 +650,8 @@ impl Driver {
     // ---- a new computer asks ----
 
     fn ask(&mut self) -> Result<(), Fail> {
-        let asking = Asking::new(Asker { person: self.saved.person(), computer: self.saved.computer.clone(), name: self.s.name.clone() });
+        self.may_ask = false;
+        let asking = Asking::new(Asker { person: self.saved.person(), computer: self.saved.computer.clone(), name: self.saved.name.clone() });
         self.http.post("pair/ask", json!({ "commit": asking.commit() }))?;
         self.asking = Some(asking);
         self.gift = None;
@@ -632,10 +668,14 @@ impl Driver {
                 self.status.phase = if st.computers.is_empty() { "first" } else { "alone" }.into();
                 return Ok(());
             }
-            if self.status.notice.as_ref().is_some_and(|n| n.code == "not-let-in") {
-                return Ok(());
+            if self.may_ask {
+                return self.ask();
             }
-            return self.ask();
+            self.status.phase = "waiting".into();
+            if self.status.notice.is_none() {
+                self.notice("not-let-in", "");
+            }
+            return Ok(());
         };
         let Some(pair) = &st.pair else {
             // Not me, a wrong number, or too late.
@@ -683,6 +723,12 @@ impl Driver {
     // ---- this computer helps ----
 
     fn requests(&mut self, st: &State) -> Result<(), Fail> {
+        if let (Some((id, _)), true) = (&self.helping, self.helping_since.elapsed() > SIGN_IN_WAIT) {
+            let id = id.clone();
+            self.helping = None;
+            self.status.asking = None;
+            return self.http.post("pair/stop", json!({ "computer": id })).map(|_| ());
+        }
         if let Some((id, helping)) = &mut self.helping {
             let id = id.clone();
             match st.asking.iter().find(|p| p.computer == id) {
@@ -728,13 +774,15 @@ impl Driver {
         self.http.post("pair/answer", json!({ "computer": p.computer, "commit": p.asked.commit, "pub": a.public, "nonce": a.nonce }))?;
         self.status.asking = Some(Request { computer: p.computer.clone(), name: p.asked.name.clone(), step: "busy".into() });
         self.helping = Some((p.computer.clone(), helping));
+        self.helping_since = Instant::now();
         self.stale = true;
         Ok(())
     }
 
     fn number(&mut self, computer: &str, number: &str) -> Result<(), Fail> {
+        let late = self.helping_since.elapsed() > SIGN_IN_WAIT;
         let Some((id, helping)) = &mut self.helping else { return Ok(()) };
-        if id != computer || !helping.ready() {
+        if id != computer || !helping.ready() || late {
             return Ok(());
         }
         match helping.typed(number) {
@@ -840,14 +888,38 @@ impl Driver {
                 (self.s.log)(true, &format!("a new key: {e}"));
             }
         }
-        let gone = m.take_roster(st.roster.as_deref().unwrap_or(""), &key, st.roster_version)?;
+        let news = m.take_roster(st.roster.as_deref().unwrap_or(""), &key, st.roster_version)?;
         if (m.roster.version, m.key_id().to_string()) != before {
             self.save()?;
         }
-        if let Some(name) = gone.first() {
+        if let Some(name) = news.removed.first() {
             self.notice("other-removed", name);
+        } else if let Some(name) = news.added.first() {
+            self.notice("other-added", name);
         }
         Ok(true)
+    }
+
+    /// Who is in comes from our own locked list; the service only knows when it last saw them. Before
+    /// this computer is in there is only the service's word.
+    fn list(&self, st: &State) -> Vec<Listed> {
+        let me = &self.saved.computer;
+        let Some(m) = &self.saved.member else {
+            return st.computers.iter().map(|c| Listed { id: c.id.clone(), name: c.name.clone(), this: c.id == *me, seen: c.seen, online: c.online, signed_out: c.signed_out }).collect();
+        };
+        let mut all: Vec<Listed> = m.roster.computers.iter().map(|c| {
+            let seen = st.computers.iter().find(|s| s.id == c.id);
+            Listed {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                this: c.id == *me,
+                seen: seen.map_or(0, |s| s.seen),
+                online: seen.is_some_and(|s| s.online),
+                signed_out: seen.is_none_or(|s| s.signed_out),
+            }
+        }).collect();
+        all.sort_by(|a, b| (!a.this, &a.name, &a.id).cmp(&(!b.this, &b.name, &b.id)));
+        all
     }
 
     fn look(&mut self) -> Result<(), Fail> {
@@ -865,7 +937,7 @@ impl Driver {
                 self.saved.email = e.clone();
             }
             let inside = self.follow(&st)?;
-            self.status.computers = st.computers.iter().map(|c| Listed { id: c.id.clone(), name: c.name.clone(), this: c.id == self.saved.computer, seen: c.seen, online: c.online, signed_out: c.signed_out }).collect();
+            self.status.computers = self.list(&st);
             if !inside {
                 self.status.up_to_date = false;
                 self.fails = 0;
@@ -899,29 +971,37 @@ impl Driver {
         }
         self.pull = false;
         let member = self.saved.member.clone().ok_or_else(|| Fail::Local("not in".into()))?;
-        let mut full = false;
         let mut result = Ok(());
+        let (mut too_long, mut no_room) = (0, 0);
         for store in &mut self.stores {
             let mut done = Done::default();
-            result = sync(&mut self.http, &member, store, &*self.s.files, now_ms(), &mut done);
+            let one = sync(&mut self.http, &member, store, &*self.s.files, now_ms(), &mut done);
             for why in done.refused.iter().take(5) {
                 (self.s.log)(true, &format!("{}: left out: {why}", store.kind.code()));
             }
-            if done.too_long > 0 {
-                (self.s.log)(false, &format!("{}: {} too long to sync", store.kind.code(), done.too_long));
-            }
-            full |= done.full;
+            let held = store.held()?;
+            (too_long, no_room) = (too_long + held.0, no_room + held.1);
             if done.applied != Applied::default() {
                 (self.s.tell)(Event::Applied(store.kind, done.applied));
             }
-            if result.is_err() {
-                break;
+            match one {
+                Ok(()) => {}
+                // Trouble with one file is none for the others.
+                Err(Fail::Local(e)) => result = Err(Fail::Local(e)),
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
             }
         }
-        self.status.full = full;
+        (self.status.too_long, self.status.no_room) = (too_long, no_room);
         if let Err(e) = result {
             self.pull = true;
             return Err(e);
+        }
+        let all_open = self.stores.len() + self.saved.off.len() == Kind::ALL.len();
+        if all_open && self.status.notice.as_ref().is_some_and(|n| n.code == "failed") {
+            self.status.notice = None;
         }
         self.unsent = (0, Instant::now());
         self.status.up_to_date = true;

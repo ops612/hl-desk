@@ -122,8 +122,10 @@ fn pin(conn: &Connection, id: i64, pinned: bool) -> rusqlite::Result<()> {
     conn.execute("UPDATE prompts SET pinned = ?1 WHERE id = ?2", params![pinned, id]).map(|_| ())
 }
 
-fn delete(conn: &Connection, id: i64) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM prompts WHERE id = ?1", params![id]).map(|_| ())
+/// Deletes the prompt as the person saw it (`base`: its updated_at). False: sync changed it since,
+/// so it stays; an edit beats a delete.
+fn delete(conn: &Connection, id: i64, base: i64) -> rusqlite::Result<bool> {
+    conn.execute("DELETE FROM prompts WHERE id = ?1 AND updated_at = ?2", params![id, base]).map(|n| n > 0)
 }
 
 /// Runs `f` with the open connection, turning every error into a message for the front end.
@@ -159,8 +161,8 @@ fn prompts_pin(store: State<'_, Store>, id: i64, pinned: bool) -> Result<(), Str
 }
 
 #[tauri::command]
-fn prompts_delete(store: State<'_, Store>, id: i64) -> Result<(), String> {
-    with_conn(&store, |conn| delete(conn, id))
+fn prompts_delete(store: State<'_, Store>, id: i64, base: i64) -> Result<bool, String> {
+    with_conn(&store, |conn| delete(conn, id, base))
 }
 
 /// Puts the whole prompt text on the clipboard. Like a click on a clipboard row, the copy is not
@@ -235,7 +237,7 @@ mod tests {
         assert_ne!(mine.id, id);
         assert_eq!((get(&conn, id).unwrap().unwrap().body, get(&conn, mine.id).unwrap().unwrap().body), ("theirs".into(), "mine".into()));
         // Deleted there while it is open here: the edit is kept.
-        delete(&conn, mine.id).unwrap();
+        assert!(!delete(&conn, mine.id, 1).unwrap() && delete(&conn, mine.id, 5).unwrap());
         assert_eq!(get(&conn, mine.id).unwrap(), None);
         assert_eq!(save(&conn, Some((mine.id, 5)), "a", "mine", &[], 6).unwrap().updated_at, 6);
         assert_eq!(list(&conn).unwrap().len(), 2);

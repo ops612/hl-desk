@@ -102,11 +102,11 @@ export async function world() {
   };
 
   /** A computer that signed in: call(method, path, body) with its token and account. */
-  w.computer = async (name, device = id()) => {
+  w.computer = async (name, device = id(), previous) => {
     const verifier = rnd(32);
     const { login, url } = await (await post('/v1/login', { challenge: sha(verifier), port: 40123 })).json();
     const { go } = await w.browser(url);
-    const r = await post('/v1/login/finish', { login, code: go.searchParams.get('code'), verifier, device, name });
+    const r = await post('/v1/login/finish', { login, code: go.searchParams.get('code'), verifier, device, name, previous });
     const { token, error } = await r.json();
     const c = { name, device, token, error, account: null };
     c.call = async (method, path, body, extra = {}) => {

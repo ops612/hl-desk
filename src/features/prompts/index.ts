@@ -33,7 +33,8 @@ const api = {
   save: (d: Draft) =>
     invoke<{ id: number; updatedAt: number }>("prompts_save", { id: d.id, base: d.updatedAt, name: d.name, body: d.body, tags: d.tags }),
   pin: (id: number, pinned: boolean) => invoke<void>("prompts_pin", { id, pinned }),
-  remove: (id: number) => invoke<void>("prompts_delete", { id }),
+  /** base: the updatedAt the person saw. False: changed on another computer since, so it stays. */
+  remove: (id: number, base: number) => invoke<boolean>("prompts_delete", { id, base }),
   copy: (id: number) => invoke<void>("prompts_copy", { id }),
 };
 
@@ -126,7 +127,7 @@ export function mount(el: HTMLElement): void {
    *  not be saved when they were deleted, so Undo opens them again. */
   let pending: { ids: number[]; lost: Draft[]; timer: number | undefined } | null = null;
   /** Deleted here: never listed, also while the store is still removing them. */
-  const gone = new Set<number>();
+  const gone = new Map<number, number>(); // id -> updatedAt as the person saw it
   let toastTimer: number | undefined;
 
   function log(message: string): void {
@@ -265,7 +266,7 @@ export function mount(el: HTMLElement): void {
         pin.setAttribute("aria-pressed", String(p.pinned));
         actions.append(
           iconButton(icon("pencil"), `Edit (${mod}E)`, "", () => openEditor({ ...p, dirty: false })),
-          iconButton(X_ICON, "Delete", "pr-del", () => void remove(p.id)),
+          iconButton(X_ICON, "Delete", "pr-del", () => void remove(p)),
           pin,
         );
         line.append(make("span", "pr-title", title), actions);
@@ -335,9 +336,13 @@ export function mount(el: HTMLElement): void {
 
   /** Removes a prompt from the store; one that could not be removed is listed again. */
   async function drop(id: number): Promise<void> {
-    gone.add(id);
     try {
-      await api.remove(id);
+      const base = gone.get(id);
+      if (base === undefined) return;
+      if (await api.remove(id, base)) return;
+      // Changed on another computer meanwhile: it stays.
+      gone.delete(id);
+      await refresh();
     } catch (e) {
       log(`could not delete: ${e}`);
       gone.delete(id);
@@ -354,11 +359,11 @@ export function mount(el: HTMLElement): void {
   }
 
   /** Another delete within the 5 s joins the first, and Undo brings all of them back. */
-  async function remove(id: number | null, lost: Draft | null = null): Promise<void> {
+  async function remove(p: { id: number | null; updatedAt: number }, lost: Draft | null = null): Promise<void> {
     pending ??= { ids: [], lost: [], timer: undefined };
-    if (id !== null && !gone.has(id)) {
-      gone.add(id);
-      pending.ids.push(id);
+    if (p.id !== null && !gone.has(p.id)) {
+      gone.set(p.id, p.updatedAt);
+      pending.ids.push(p.id);
     }
     if (lost) pending.lost.push(lost);
     const n = pending.ids.length;
@@ -517,9 +522,11 @@ export function mount(el: HTMLElement): void {
   async function deleteEmptied(d: Draft): Promise<void> {
     if (!isBlank(written)) {
       const before = { ...d, ...written };
-      await api.save(before).catch((e) => log(`could not restore an emptied prompt: ${e}`));
+      // Changed on another computer meanwhile: that stays, and ours is a prompt of its own by now.
+      const saved = await api.save(before).catch((e) => log(`could not restore an emptied prompt: ${e}`));
+      if (saved) Object.assign(d, { id: saved.id, updatedAt: saved.updatedAt });
     }
-    await remove(d.id);
+    await remove(d);
   }
 
   /** Saves and goes back to the list. When it cannot be saved the editor stays, with its text. */
@@ -550,7 +557,7 @@ export function mount(el: HTMLElement): void {
     showView(false);
     if (d.id === null && saved) await refresh();
     else if (d.id !== null && isBlank(d)) await deleteEmptied(d);
-    else await remove(d.id, saved ? null : d);
+    else await remove(d, saved ? null : d);
     search.focus();
   }
 
@@ -651,7 +658,7 @@ export function mount(el: HTMLElement): void {
     else if (cmd && key === "e") run(() => openEditor({ ...item, dirty: false }));
     else if ((e.key === "Delete" || (cmd && e.key === "Backspace")) && !search.value) {
       // A held key deletes one, not the whole list.
-      run(() => (e.repeat ? undefined : remove(item.id)));
+      run(() => (e.repeat ? undefined : remove(item)));
     }
   }, true);
 
@@ -674,14 +681,29 @@ export function mount(el: HTMLElement): void {
   void listen<{ rows: number[]; moved: [number, number][] }>("prompts://changed", (e) => {
     const { rows, moved } = e.payload;
     saveChain = saveChain.then(async () => {
+      // Edited on another computer while its delete could still be undone: it stays.
+      for (const id of pending?.ids.filter((id) => rows.includes(id)) ?? []) {
+        gone.delete(id);
+        pending!.ids = pending!.ids.filter((x) => x !== id);
+      }
+      if (pending && !pending.ids.length && !pending.lost.length) {
+        clearTimeout(pending.timer);
+        pending = null;
+        undoBar.hidden = true;
+      }
       const d = draft;
       if (!d) return void refresh();
       const to = moved.find(([from]) => from === d.id)?.[1];
-      if (to !== undefined) d.id = to;
-      else if (d.id === null || !rows.includes(d.id)) return;
+      if (to === undefined && (d.id === null || !rows.includes(d.id))) return;
       const all = await api.list().catch(() => null);
-      if (!all || draft !== d || d.dirty) return;
-      const p = all.find((x) => x.id === d.id);
+      if (!all || draft !== d) return;
+      const p = all.find((x) => x.id === (to ?? d.id));
+      if (to !== undefined && p) {
+        // What was saved here is now in that copy: typing goes on there.
+        d.id = to;
+        d.updatedAt = p.updatedAt;
+      }
+      if (d.dirty) return;
       if (!p) {
         // Deleted on another computer.
         draft = null;

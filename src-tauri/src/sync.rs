@@ -23,7 +23,8 @@ static HANDLE: OnceLock<Handle> = OnceLock::new();
 
 /// The service's address. For tests on this computer only, the environment may name a local one.
 fn url() -> Option<String> {
-    let local = std::env::var("HL_SYNC_URL").ok().filter(|u| u.starts_with("http://127.0.0.1:"));
+    let port = |u: &str| u.strip_prefix("http://127.0.0.1:").is_some_and(|p| p.parse::<u16>().is_ok());
+    let local = std::env::var("HL_SYNC_URL").ok().filter(|u| port(u));
     local.or_else(|| URL.map(str::trim).filter(|u| u.starts_with("https://")).map(Into::into))
 }
 
@@ -33,7 +34,7 @@ fn computer_name() -> String {
     let name = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     #[cfg(not(target_os = "macos"))]
     let name = std::env::var("COMPUTERNAME").ok();
-    // As the service trims it (label() in sync/src/util.js): both sides hash this name.
+    // The service trims it once more and says what it made of it.
     let name: String = name.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(60).collect();
     let name = name.trim();
     if name.is_empty() { "Computer".into() } else { name.into() }

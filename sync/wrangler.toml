@@ -31,6 +31,11 @@ class_name = "Account"
 name = "LOGIN"
 class_name = "Login"
 
+[[env.staging.ratelimits]]
+name = "LOGIN_RATE"
+namespace_id = "4101"
+simple = { limit = 300, period = 60 }
+
 [[env.staging.r2_buckets]]
 binding = "PICTURES"
 bucket_name = "hl-desk-sync-staging"
@@ -50,6 +55,11 @@ class_name = "Account"
 [[env.production.durable_objects.bindings]]
 name = "LOGIN"
 class_name = "Login"
+
+[[env.production.ratelimits]]
+name = "LOGIN_RATE"
+namespace_id = "4102"
+simple = { limit = 300, period = 60 }
 
 [[env.production.r2_buckets]]
 binding = "PICTURES"

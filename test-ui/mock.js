@@ -39,7 +39,11 @@
         case "notes_get": return structuredClone(db.notes.find((n) => n.id === a.id) ?? null);
         case "notes_create": db.notes.push({ id: next, body: "", updatedAt: Date.now() }); return { ...db.notes.at(-1), id: next++ };
         case "notes_save": return save(db.notes, a, { body: a.body });
-        case "notes_delete": db.notes = db.notes.filter((n) => n.id !== a.id); return null;
+        case "notes_delete": case "prompts_delete": {
+          const list = cmd === "notes_delete" ? "notes" : "prompts", had = db[list].length;
+          db[list] = db[list].filter((n) => n.id !== a.id || n.updatedAt !== a.base);
+          return db[list].length < had;
+        }
         case "prompts_list": return structuredClone(db.prompts);
         case "prompts_save": return save(db.prompts, a, { name: a.name, body: a.body, tags: a.tags });
         case "screenshot_list": return [];

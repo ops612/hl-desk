@@ -6,7 +6,7 @@ const NOW = 1_800_000_000_000;
 const computer = (c: Partial<Computer>): Computer => ({ id: "x", name: "Mac", this: false, seen: NOW, online: false, signedOut: false, ...c });
 const status = (s: Partial<SyncStatus>): SyncStatus => ({
   phase: "on", email: "", number: "", helper: "", computers: [], kinds: { clip: true, note: true, prompt: true }, asking: null, notice: null,
-  upToDate: false, syncedAt: 0, signInAgain: false, full: false, ...s,
+  upToDate: false, syncedAt: 0, signInAgain: false, tooLong: 0, noRoom: 0, ...s,
 });
 
 test("ago", () => {
@@ -20,7 +20,8 @@ test("stateText: a problem before anything else, a short cut is no problem", () 
   assert.equal(stateText(status({ syncedAt: NOW - 60_000 }), NOW).bad, false);
   assert.deepEqual(stateText(status({ syncedAt: NOW - 3 * 3_600_000 }), NOW), { text: "Last synced 3 hours ago", bad: true });
   assert.equal(stateText(status({})).text, "Not synced yet");
-  assert.equal(stateText(status({ full: true, upToDate: true })).bad, true);
+  assert.equal(stateText(status({ noRoom: 1, upToDate: true })).text, "Your sync space is full");
+  assert.equal(stateText(status({ tooLong: 2, upToDate: true })).text, "2 too long to sync");
 });
 
 test("computerText", () => {

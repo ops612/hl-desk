@@ -54,6 +54,25 @@ pub struct Removal {
     pub seals: BTreeMap<String, String>,
 }
 
+/// What a newer roster changed: names, to tell the person.
+#[derive(Debug, Default, PartialEq)]
+pub struct News {
+    pub removed: Vec<String>,
+    pub added: Vec<String>,
+}
+
+/// Keys only ever get an end and a successor. A removed computer still has the old key and could
+/// otherwise write a roster that puts it back in use.
+fn continues(known: &[Span], next: &[Span]) -> bool {
+    let Some((last, ended)) = known.split_last() else { return false };
+    next.len() >= known.len()
+        && next[..ended.len()] == *ended
+        && next[ended.len()].id == last.id
+        && next.split_last().is_some_and(|(l, before)| l.until.is_none() && before.iter().all(|k| k.until.is_some()))
+        // No key a second time: an ended one stays ended.
+        && next.iter().enumerate().all(|(i, k)| next[..i].iter().all(|o| o.id != k.id))
+}
+
 fn new_key_id() -> String {
     b64(&random::<8>())
 }
@@ -115,14 +134,13 @@ impl Member {
         Ok(b64(&lock(&key, &tie.each_ref().map(|t| t.as_slice()), &plain)))
     }
 
-    /// Takes a newer roster from the service. `key` is the key the service says is in use. Returns
-    /// the names of computers that were removed since.
-    pub fn take_roster(&mut self, locked: &str, key: &str, version: u64) -> Result<Vec<String>> {
+    /// Takes a newer roster from the service. `key` is the key the service says is in use.
+    pub fn take_roster(&mut self, locked: &str, key: &str, version: u64) -> Result<News> {
         if version < self.roster.version {
             return Err(format!("the service offers an older list of computers ({version}, seen {})", self.roster.version));
         }
         if version == self.roster.version {
-            return Ok(vec![]);
+            return Ok(News::default());
         }
         let k = self.key(key, "roster").ok_or("no key for the roster")?;
         let tie = Self::roster_tie(self.account(), key, version);
@@ -130,7 +148,8 @@ impl Member {
         let next: Roster = serde_json::from_slice(&plain).map_err(|e| e.to_string())?;
         let ok = next.version == version
             && next.account == self.roster.account
-            && next.keys.last().is_some_and(|k| k.id == key && k.until.is_none())
+            && next.keys.last().is_some_and(|k| k.id == key)
+            && continues(&self.roster.keys, &next.keys)
             && self.roster.removed.iter().all(|r| next.removed.contains(r))
             && next.computers.iter().all(|c| !next.removed.contains(&c.id))
             // A computer keeps the key it came in with.
@@ -139,9 +158,12 @@ impl Member {
         if !ok {
             return Err("the list of computers does not follow from the one before".into());
         }
-        let gone = self.roster.computers.iter().filter(|c| next.removed.contains(&c.id)).map(|c| c.name.clone()).collect();
+        let names = |from: &Roster, not_in: &Roster| -> Vec<String> {
+            from.computers.iter().filter(|c| not_in.computers.iter().all(|o| o.id != c.id)).map(|c| c.name.clone()).collect()
+        };
+        let news = News { removed: names(&self.roster, &next), added: names(&next, &self.roster) };
         self.roster = next;
-        Ok(gone)
+        Ok(news)
     }
 
     /// The roster with one more computer, made on the helper.
@@ -246,12 +268,18 @@ mod tests {
         let c = Computer { id: "c".into(), name: "Mac C".into(), public: b64(&pc.public) };
         let mut a3 = a.clone();
         a3.roster = a.with(c).unwrap();
-        b.take_roster(&a3.locked_roster(&a3.roster).unwrap(), a3.key_id(), 3).unwrap();
+        assert_eq!(b.take_roster(&a3.locked_roster(&a3.roster).unwrap(), a3.key_id(), 3).unwrap().added, ["Mac C"]);
         let mut c = Member::joined("c".into(), "Mac C".into(), &pc, a.ring.clone(), a3.roster.clone());
         let (r, a4) = a3.remove("c", 7).unwrap();
         assert_eq!(r.seals.keys().collect::<Vec<_>>(), ["b"]);
         b.take_seal(&r.key, "a", &r.seals["b"]).unwrap();
-        assert_eq!(b.take_roster(&r.roster, &r.key, r.version).unwrap(), ["Mac C"]);
+        assert_eq!(b.take_roster(&r.roster, &r.key, r.version).unwrap(), News { removed: vec!["Mac C".into()], added: vec![] });
+        // The removed one writes a roster that puts its old key back in use.
+        for keys in [a3.roster.keys.clone(), vec![Span { id: a.key_id().into(), until: Some(7) }, Span { id: r.key.clone(), until: Some(9) }, a3.roster.keys[0].clone()]] {
+            let mut evil = c.clone();
+            evil.roster = Roster { version: r.version + 1, keys, ..b.roster.clone() };
+            assert!(b.take_roster(&evil.locked_roster(&evil.roster).unwrap(), a.key_id(), r.version + 1).is_err());
+        }
         assert_eq!(a4.key(&r.key, "items"), b.key(&r.key, "items"));
         assert!(c.take_seal(&r.key, "a", &r.seals["b"]).is_err());
         assert!(c.take_roster(&r.roster, &r.key, r.version).is_err());
