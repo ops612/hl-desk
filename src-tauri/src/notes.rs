@@ -156,28 +156,45 @@ fn notes_create(store: State<'_, Store>) -> Result<Note, String> {
     })
 }
 
-/// Stores the body, sets the title from its first line, and returns the new updated_at.
-#[tauri::command]
-fn notes_save(store: State<'_, Store>, id: i64, body: String) -> Result<i64, String> {
-    let updated_at = now_ms();
-    let title = title_of(&body);
-    let changed = with_conn(&store, |conn| {
-        conn.execute(
-            "UPDATE notes SET title = ?1, body = ?2, updated_at = ?3 WHERE id = ?4",
-            params![title, body, updated_at, id],
-        )
-    })?;
-    if changed == 0 {
-        return Err("This note no longer exists.".into());
+/// Where a note went: its own row, or a new one.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Saved {
+    id: i64,
+    updated_at: i64,
+}
+
+/// Stores the body, sets the title from its first line. `base` is the updated_at the editor loaded:
+/// when sync has changed or deleted the note since, nothing is written over and the text becomes a
+/// note of its own.
+fn save(conn: &Connection, id: i64, body: &str, base: i64, now: i64) -> rusqlite::Result<Saved> {
+    let title = title_of(body);
+    let changed = conn.execute(
+        "UPDATE notes SET title = ?1, body = ?2, updated_at = ?3 WHERE id = ?4 AND updated_at = ?5",
+        // Never the same number twice, or the next save would not see a change in between.
+        params![title, body, now.max(base + 1), id, base],
+    )?;
+    if changed > 0 {
+        return Ok(Saved { id, updated_at: now.max(base + 1) });
     }
-    Ok(updated_at)
+    conn.execute("INSERT INTO notes (title, body, updated_at) VALUES (?1, ?2, ?3)", params![title, body, now])?;
+    Ok(Saved { id: conn.last_insert_rowid(), updated_at: now })
 }
 
 #[tauri::command]
-fn notes_delete(store: State<'_, Store>, id: i64) -> Result<(), String> {
-    with_conn(&store, |conn| {
-        conn.execute("DELETE FROM notes WHERE id = ?1", params![id]).map(|_| ())
-    })
+fn notes_save(store: State<'_, Store>, id: i64, body: String, base: i64) -> Result<Saved, String> {
+    with_conn(&store, |conn| save(conn, id, &body, base, now_ms()))
+}
+
+/// Deletes the note as the person saw it (`base`: its updated_at). False: sync changed it since, so
+/// it stays; an edit beats a delete.
+fn delete(conn: &Connection, id: i64, base: i64) -> rusqlite::Result<bool> {
+    conn.execute("DELETE FROM notes WHERE id = ?1 AND updated_at = ?2", params![id, base]).map(|n| n > 0)
+}
+
+#[tauri::command]
+fn notes_delete(store: State<'_, Store>, id: i64, base: i64) -> Result<bool, String> {
+    with_conn(&store, |conn| delete(conn, id, base))
 }
 
 // ---- Voice to text: the computer's own dictation ----
@@ -458,4 +475,26 @@ pub fn commands() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         notes_dictate,
         notes_dictation_stop
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_over_a_newer_version_becomes_a_note_of_its_own() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute("INSERT INTO notes (title, body, updated_at) VALUES ('a', 'a', 5)", []).unwrap();
+        let first = save(&conn, 1, "b", 5, 3).unwrap();
+        assert_eq!(first, Saved { id: 1, updated_at: 6 });
+        // Another computer's edit came in; then the note was deleted there.
+        conn.execute("UPDATE notes SET body = 'theirs', updated_at = 9", []).unwrap();
+        assert_eq!(save(&conn, 1, "mine", 6, 10).unwrap(), Saved { id: 2, updated_at: 10 });
+        conn.execute("DELETE FROM notes WHERE id = 2", []).unwrap();
+        assert_eq!(save(&conn, 2, "mine", 10, 11).unwrap().id, 3);
+        let bodies: Vec<String> = conn.prepare("SELECT body FROM notes ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(bodies, ["theirs", "mine"]);
+        assert!(!delete(&conn, 1, 6).unwrap() && delete(&conn, 1, 9).unwrap());
+    }
 }

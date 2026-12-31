@@ -27,6 +27,8 @@ interface Draft {
   id: number | null;
   body: string;
   dirty: boolean;
+  /** The note's updatedAt as loaded or last saved: Rust sees by it that sync changed the note since. */
+  base: number;
 }
 
 const AUTOSAVE_MS = 400;
@@ -37,8 +39,9 @@ const api = {
   list: (query: string) => invoke<NoteSummary[]>("notes_list", { query }),
   get: (id: number) => invoke<Note | null>("notes_get", { id }),
   create: () => invoke<Note>("notes_create"),
-  save: (id: number, body: string) => invoke<number>("notes_save", { id, body }),
-  remove: (id: number) => invoke<void>("notes_delete", { id }),
+  save: (id: number, body: string, base: number) => invoke<{ id: number; updatedAt: number }>("notes_save", { id, body, base }),
+  /** base: the updatedAt the person saw. False: changed on another computer since, so it stays. */
+  remove: (id: number, base: number) => invoke<boolean>("notes_delete", { id, base }),
   dictationStatus: () => invoke<{ available: boolean; off: boolean }>("notes_dictation_status"),
   dictate: () => invoke<boolean>("notes_dictate"),
   dictationStop: (end: boolean) => invoke<void>("notes_dictation_stop", { end }),
@@ -150,7 +153,7 @@ export function mount(el: HTMLElement): void {
   let draft: Draft | null = null;
   let saveTimer: number | undefined;
   let saveChain: Promise<void> = Promise.resolve();
-  let pending: { id: number; timer: number } | null = null;
+  let pending: { id: number; base: number; timer: number } | null = null;
   let refreshToken = 0;
 
   // ---- List ----
@@ -297,7 +300,7 @@ export function mount(el: HTMLElement): void {
     try {
       const note = await api.get(id);
       if (!note) return void refresh();
-      openEditor({ id: note.id, body: note.body, dirty: false });
+      openEditor({ id: note.id, body: note.body, dirty: false, base: note.updatedAt });
     } catch (e) {
       status.textContent = `Could not open: ${e}`;
     }
@@ -308,7 +311,7 @@ export function mount(el: HTMLElement): void {
       if (draft.id === null && !draft.body.trim()) return textarea.focus();
       await closeDraft();
     }
-    openEditor({ id: null, body: "", dirty: false });
+    openEditor({ id: null, body: "", dirty: false, base: 0 });
   }
 
   /** Queues a save of the draft; saves run one at a time, in order. */
@@ -322,12 +325,17 @@ export function mount(el: HTMLElement): void {
       try {
         if (d.id === null) {
           if (!body.trim()) return;
-          d.id = (await api.create()).id;
+          const made = await api.create();
+          d.id = made.id;
+          d.base = made.updatedAt;
           // The footer count includes the new note from its first character.
           total += 1;
           renderCount();
         }
-        await api.save(d.id, body);
+        // Changed on another computer meanwhile: the text is now a note of its own.
+        const saved = await api.save(d.id, body, d.base);
+        d.id = saved.id;
+        d.base = saved.updatedAt;
         if (d.body === body) d.dirty = false;
         if (draft === d) status.textContent = "";
       } catch (e) {
@@ -344,7 +352,7 @@ export function mount(el: HTMLElement): void {
     await save();
     draft = null;
     if (d.id !== null && !d.body.trim()) {
-      await api.remove(d.id).catch(() => {});
+      await api.remove(d.id, d.base).catch(() => {});
     }
   }
 
@@ -375,6 +383,44 @@ export function mount(el: HTMLElement): void {
   window.addEventListener("blur", () => void save());
   document.addEventListener("visibilitychange", () => void save());
 
+  // Sync changed notes (src-tauri/src/sync.rs). The open one follows, unless something typed is not
+  // saved yet: then the next save keeps both.
+  void listen<{ rows: number[]; moved: [number, number][] }>("notes://changed", (e) => {
+    const { rows, moved } = e.payload;
+    saveChain = saveChain.then(async () => {
+      if (pending && rows.includes(pending.id)) {
+        // Edited on another computer while its delete could still be undone: it stays.
+        clearTimeout(pending.timer);
+        pending = null;
+        undoBar.hidden = true;
+      }
+      const d = draft;
+      if (!d) return void refresh();
+      const to = moved.find(([from]) => from === d.id)?.[1];
+      if (to === undefined && (d.id === null || !rows.includes(d.id))) return;
+      const note = await api.get(to ?? d.id!).catch(() => null);
+      if (draft !== d) return;
+      if (to !== undefined && note) {
+        // What was saved here is now in that copy: typing goes on there.
+        d.id = to;
+        d.base = note.updatedAt;
+      }
+      if (d.dirty) return;
+      if (!note) {
+        // Deleted on another computer.
+        draft = null;
+        showView(false);
+        return void refresh();
+      }
+      d.base = note.updatedAt;
+      if (note.body === d.body) return;
+      const { selectionStart, selectionEnd, scrollTop } = textarea;
+      d.body = textarea.value = note.body;
+      textarea.setSelectionRange(selectionStart, selectionEnd);
+      textarea.scrollTop = scrollTop;
+    });
+  });
+
   // ---- Delete with undo ----
 
   async function commitPending(): Promise<void> {
@@ -383,7 +429,7 @@ export function mount(el: HTMLElement): void {
     clearTimeout(p.timer);
     pending = null;
     undoBar.hidden = true;
-    await api.remove(p.id).catch(() => {});
+    await api.remove(p.id, p.base).catch(() => {});
   }
 
   async function deleteDraft(): Promise<void> {
@@ -395,10 +441,10 @@ export function mount(el: HTMLElement): void {
     if (d.id !== null) {
       await commitPending();
       if (d.body.trim()) {
-        pending = { id: d.id, timer: window.setTimeout(() => void commitPending().then(refresh), UNDO_MS) };
+        pending = { id: d.id, base: d.base, timer: window.setTimeout(() => void commitPending().then(refresh), UNDO_MS) };
         undoBar.hidden = false;
       } else {
-        await api.remove(d.id).catch(() => {});
+        await api.remove(d.id, d.base).catch(() => {});
       }
     }
     showView(false);
@@ -741,10 +787,10 @@ export function mount(el: HTMLElement): void {
     try {
       await saveChain;
       const note = d.id === null ? null : await api.get(d.id);
-      const id = note ? note.id : (await api.create()).id;
+      const { id, updatedAt } = note ?? (await api.create());
       const body = note ? note.body : "";
       const gap = body && !/\s$/.test(body) ? " " : "";
-      await api.save(id, body + gap + text);
+      await api.save(id, body + gap + text, updatedAt);
       log("info", `offline voice to text: the note was left; ${text.length} characters added to note ${id}`);
       if (!draft) void refresh();
     } catch (e) {

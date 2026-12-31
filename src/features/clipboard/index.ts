@@ -23,6 +23,8 @@ interface Item {
   missing: number;
   createdAt: number; // unix seconds
   pinned: boolean;
+  /** Copied on another computer (sync): its name. */
+  from?: string | null;
 }
 
 /** Filter chips under the search: "" is All. */
@@ -149,6 +151,21 @@ export function mount(el: HTMLElement): void {
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", String(i === selected));
       const content = rowContent(item);
+      if (item.from) {
+        // "MacBook Air" under what was copied there.
+        const text = content.nodes[content.nodes.length - 1];
+        const from = document.createElement("span");
+        from.className = "cb-from";
+        from.innerHTML = icon("laptop", 11);
+        const name = document.createElement("span");
+        name.textContent = item.from;
+        from.append(name);
+        const both = document.createElement("span");
+        both.className = "cb-both";
+        text.replaceWith(both);
+        both.append(text, from);
+        content.nodes[content.nodes.length - 1] = both;
+      }
       row.title = content.title;
 
       const actions = document.createElement("span");

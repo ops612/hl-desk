@@ -13,6 +13,7 @@ import * as screenshot from "./features/screenshot";
 import { mountPermission } from "./features/screenshot/permission";
 import { mountCaptureSettings } from "./features/screenshot/settings";
 import { mountAiSettings } from "./translate/ai-settings";
+import { mountSync } from "./sync";
 import { comboParts } from "./shortcuts/combo";
 import { watchShortcuts } from "./shortcuts/current";
 import { mountShortcutSettings } from "./shortcuts/settings";
@@ -98,6 +99,7 @@ const shortcuts: [string, string][] = [
 mountCaptureSettings(document.getElementById("settings-capture")!);
 mountVoiceSettings(document.getElementById("settings-voice")!);
 mountAiSettings(document.getElementById("settings-translate")!);
+mountSync(document.getElementById("settings-sync")!, document.getElementById("sync-card")!);
 const stopShortcutRecording = mountShortcutSettings(
   document.getElementById("shortcut-keys")!,
   document.getElementById("shortcuts-reset") as HTMLButtonElement,
@@ -181,6 +183,7 @@ const captureKeys: string[] = [];
 const translatorKeys: string[] = [];
 const speakKeys: string[] = [];
 const dictateKeys = [cmdKey, shiftKey, "D"];
+const ICON_SYNC = svg('<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>');
 const ICON_PROMPT = svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>');
 const ICON_KEYBOARD = svg('<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M10 14h4"/>');
 // [title, hint, keys, icon, new?]
@@ -201,6 +204,9 @@ const welcomeItems: GuideRow[] = [
 // "New in HL Desk" (What's new on the Updated line): rows per version. A later release adds an
 // entry; a version without one shows the newest entry.
 const whatsNew: Record<string, GuideRow[]> = {
+  "0.1.23": [
+    ["Sync between your computers", "Clipboard, notes and prompts on each. Settings > Sync, ask for access first", [], ICON_SYNC, true],
+  ],
   "0.1.22": [
     ["Save your prompts", "The new Prompts tab. Click a prompt to copy it", [cmdKey, "4"], ICON_PROMPT, true],
     ["Tags and pins", "Add tags, click a tag to filter, pin the ones you use most", [], ICON_PROMPT, true],
@@ -273,8 +279,8 @@ function showWelcome(): void {
   whatsNewVersion = null;
   welcomeTitle.textContent = "Welcome to HL Desk";
   welcomeLead.textContent = isMac
-    ? "It lives in your menu bar. Everything stays on this Mac."
-    : "It lives in the tray, bottom right. Everything stays on this PC.";
+    ? "It lives in your menu bar. Everything stays on this Mac, unless you turn on sync."
+    : "It lives in the tray, bottom right. Everything stays on this PC, unless you turn on sync.";
   welcomeList.innerHTML = guideRows(welcomeItems);
   welcomeNotes.hidden = true;
   welcomeFoot.textContent = "Show it again in Settings";

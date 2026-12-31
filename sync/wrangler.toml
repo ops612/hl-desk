@@ -1,0 +1,68 @@
+# hl-desk-sync: always deploy with --env staging or --env production (README.md).
+# The top level holds only what both environments share; bindings and vars are per environment.
+name = "hl-desk-sync-noenv"
+main = "src/index.js"
+account_id = "0fdba24d8068be906515a40e40666991"
+compatibility_date = "2026-10-01"
+workers_dev = true
+# One address per environment: the staff sign-in knows only that one.
+preview_urls = false
+
+[observability]
+enabled = true
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Account", "Login"]
+
+# ---------- staging ----------
+[env.staging]
+name = "hl-desk-sync-staging"
+
+[env.staging.vars]
+ISSUER = "https://portal.hobbyland-group.com/auth"
+CLIENT_ID = "hldesk"
+
+[[env.staging.durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "Account"
+
+[[env.staging.durable_objects.bindings]]
+name = "LOGIN"
+class_name = "Login"
+
+[[env.staging.ratelimits]]
+name = "LOGIN_RATE"
+namespace_id = "4101"
+simple = { limit = 300, period = 60 }
+
+[[env.staging.r2_buckets]]
+binding = "PICTURES"
+bucket_name = "hl-desk-sync-staging"
+
+# ---------- production ----------
+[env.production]
+name = "hl-desk-sync"
+
+[env.production.vars]
+ISSUER = "https://portal.hobbyland-group.com/auth"
+CLIENT_ID = "hldesk"
+
+[[env.production.durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "Account"
+
+[[env.production.durable_objects.bindings]]
+name = "LOGIN"
+class_name = "Login"
+
+[[env.production.ratelimits]]
+name = "LOGIN_RATE"
+namespace_id = "4102"
+simple = { limit = 300, period = 60 }
+
+[[env.production.r2_buckets]]
+binding = "PICTURES"
+bucket_name = "hl-desk-sync"
+
+# Secret, per environment: CLIENT_SECRET (this service's own secret at the staff sign-in).

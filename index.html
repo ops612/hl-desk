@@ -77,6 +77,9 @@
     <!-- "Updated to <version> ✓ · What's new", once after an update (src/updater.ts). -->
     <div class="update-bar updated-line" id="updated-line" role="status" hidden></div>
 
+    <!-- Another computer asks to sync with this one (src/sync/index.ts). -->
+    <div class="update-bar" id="sync-card" role="status" hidden></div>
+
     <nav class="segmented" role="tablist" aria-label="Sections">
       <!-- The selected pill: slides under the chosen tab (main.ts sets --tab). -->
       <span class="segmented-pill" aria-hidden="true"></span>
@@ -108,6 +111,8 @@
         <section id="settings-voice"></section>
         <!-- AI translation (online), only when built with the company gateway (src/translate/ai-settings.ts). -->
         <section id="settings-translate" hidden></section>
+        <!-- Sync between a person's computers, only when built with the service (src/sync/index.ts). -->
+        <section id="settings-sync" hidden></section>
         <h3 class="sheet-section" data-icon="sliders">General</h3>
         <label class="setting">
           <span>Open HL Desk at login</span>

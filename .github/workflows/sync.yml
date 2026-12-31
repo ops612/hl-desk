@@ -1,0 +1,58 @@
+name: sync
+
+# The sync service (sync/) and engine (sync-core/): their tests, on every change to them. By hand with
+# the number of a build run: the installed Windows app syncs with a second computer (test-ui/app-sync.mjs).
+on:
+  push:
+    branches: [main]
+    paths: [sync/**, sync-core/**, .github/workflows/sync.yml]
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build run to test the installed app from (empty = only the tests)
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: sync-core }
+      - run: npx --yes wrangler@4 --version
+      - run: npm test
+        working-directory: sync
+      - run: cargo test --color never -- --nocapture
+        working-directory: sync-core
+
+  app:
+    if: inputs.build != ''
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD: ${{ inputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: sync-core }
+      - run: npx --yes wrangler@4 --version
+      - run: cargo build --example computer
+        working-directory: sync-core
+      - shell: pwsh
+        run: |
+          gh run download $env:BUILD -R ${{ github.repository }} -n HL-Desk-windows -D rel
+          Start-Process (Get-Item rel\*-setup.exe).FullName -ArgumentList "/S" -Wait
+          node test-ui/app-sync.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: app-sync, path: out }

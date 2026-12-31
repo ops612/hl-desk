@@ -1,0 +1,24 @@
+/* Sync in Settings, and the card under the header (.update-bar in src/styles.css). */
+.sync-box {
+  margin: 6px 0 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow-soft); font-size: 12px;
+}
+.sync-box strong { font-size: 13px; font-weight: 600; }
+.sync-text { margin: 4px 0 0; color: var(--muted); }
+.sync-box .hint { margin: 10px 0 0; }
+.sync-box .hint .link-btn { font-size: 11px; }
+.sync-actions { display: flex; flex: none; justify-content: flex-end; gap: 6px; margin-top: 12px; }
+.setting .sync-actions { margin: 0; }
+.sync-number {
+  margin: 8px 0 0; color: var(--indigo); font-size: 40px; font-weight: 600; line-height: 1.2; text-align: center;
+  font-variant-numeric: tabular-nums; letter-spacing: 1px;
+}
+.sync-bad { color: var(--red); }
+.btn.sync-red { border-color: var(--red); color: var(--red); }
+.sync-not { margin: 8px 0 0; }
+/* The card: whole lines, not cut off as in the update card. */
+.update-bar .sync-title { overflow: visible; white-space: normal; }
+.update-bar .sync-lines { padding: 0; }
+.sync-type { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.field.sync-field { flex: 1; height: 30px; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: 1px; }
+.update-bar .sync-type .btn, .update-bar .sync-type .btn-primary { height: 30px; }

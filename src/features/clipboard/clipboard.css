@@ -73,3 +73,9 @@
   flex: none; margin-left: 2px; padding: 0 6px; border: 1px solid var(--border); border-radius: 8px;
   color: var(--muted); font-size: 10px; line-height: 16px;
 }
+
+/* Copied on another computer: its name on a line of its own. */
+.cb-both { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cb-both .cb-text { flex: none; }
+.cb-from { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; line-height: 14px; }
+.cb-from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
